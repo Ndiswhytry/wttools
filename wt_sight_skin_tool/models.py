@@ -26,7 +26,7 @@ lineSizeMult:r = 1.0"""
 class Primitive:
     kind: Literal["line", "freehand", "quad", "hatch"]
     points: list[Point]
-    width: float = 2.0
+    width: float = 1.0
     color: str = "#00ff88"
     visible: bool = True
     filled: bool = False
