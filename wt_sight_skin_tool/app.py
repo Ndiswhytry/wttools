@@ -1,35 +1,24 @@
 from __future__ import annotations
 
 import json
-import shutil
-import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, ttk
 import os
 from pathlib import Path
-from PIL import Image, ImageTk
+import re
+import shutil
+import sys
 
-try:
-    from .ui_theme import (
-        ACCENT,
-        BG_CARD,
-        BG_PANEL,
-        BG_TOP,
-        BORDER,
-        FG_MUTED,
-        FG_TEXT,
-        configure_theme,
-    )
-except ImportError:
-    from ui_theme import (
-        ACCENT,
-        BG_CARD,
-        BG_PANEL,
-        BG_TOP,
-        BORDER,
-        FG_MUTED,
-        FG_TEXT,
-        configure_theme,
-    )
+from PIL import Image
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QMainWindow,
+    QMessageBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 try:
     from .models import (
@@ -39,10 +28,12 @@ try:
         SightDocument,
         export_primitive_lines,
         import_sight_from_blk,
+        polygon_has_self_intersections,
     )
     from .sight_canvas import SightCanvasMixin
     from .sight_ui import SightUIMixin
     from .skin_editor import SkinEditorFrame
+    from .ui_theme import configure_theme
 except ImportError:
     from models import (
         Point,
@@ -51,208 +42,210 @@ except ImportError:
         SightDocument,
         export_primitive_lines,
         import_sight_from_blk,
+        polygon_has_self_intersections,
     )
     from sight_canvas import SightCanvasMixin
     from sight_ui import SightUIMixin
     from skin_editor import SkinEditorFrame
+    from ui_theme import configure_theme
 
 
-class App(tk.Tk, SightUIMixin, SightCanvasMixin):
+class Value:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value) -> None:
+        self.value = value
+
+
+def _find_usersights_root(directory: Path) -> Path | None:
+    directory = directory.expanduser().resolve()
+    if not directory.is_dir():
+        return None
+    for candidate in (directory, *directory.parents):
+        if candidate.name.casefold() == "usersights":
+            return candidate
+    return None
+
+
+class App(QMainWindow, SightUIMixin, SightCanvasMixin):
     def __init__(self) -> None:
         super().__init__()
-        self.title("WT Sight & Skin Tool")
-        self.geometry("1280x800")
-        self.configure(bg="#2b2d30")
-
+        self.setWindowTitle("WT Sight & Skin Tool")
+        self.resize(1280, 800)
+        self.setMinimumSize(980, 600)
         self.doc = SightDocument(canvas_background="#d4d8df")
         self.project_path: Path | None = None
         self.history: list[str] = []
         self.future: list[str] = []
-
         self.settings_path = Path(os.getenv("APPDATA", str(Path.home()))) / "WT Sight & Skin Tool" / "settings.json"
-        self.settings_language = "RU"
-        self.show_canvas_grid = tk.BooleanVar(value=True)
-        self.show_canvas_crosshair = tk.BooleanVar(value=True)
-        self.show_canvas_hints = tk.BooleanVar(value=True)
-        self.save_reference_in_project = tk.BooleanVar(value=True)
-        self.wt_game_path = tk.StringVar(value="")
-        self.wt_user_sights_path = tk.StringVar(value="")
-        self.wt_user_skins_path = tk.StringVar(value="")
+        self.show_canvas_grid = True
+        self.show_canvas_crosshair = True
+        self.show_canvas_hints = True
+        self.save_reference_in_project = True
+        self.wt_game_path = ""
+        self.wt_user_sights_path = ""
+        self.wt_user_skins_path = ""
         self._load_settings()
-        self.doc.canvas_background = self.doc.canvas_background
-
         self.tool = "ref_move"
         self.drawing: Primitive | None = None
         self.pending_points: list[Point] = []
+        self._hatch_cursor_point: Point | None = None
         self.selection: int | None = None
         self._drag_last: Point | None = None
         self._dragging_ref = False
         self._snap_marker: tuple[Point, str] | None = None
-
-        self.hatch_angle_var = tk.DoubleVar(value=45.0)
-        self.hatch_spacing_var = tk.DoubleVar(value=2.0)
-        self.smooth_tolerance_var = tk.DoubleVar(value=0.25)
-
-        self.snap_enabled_var = tk.BooleanVar(value=False)
-        self.auto_backup = tk.BooleanVar(value=True)
-
+        self.hatch_angle = 45.0
+        self.hatch_spacing = 2.0
+        self.smooth_tolerance = 0.25
+        self.snap_enabled = False
+        self.auto_backup = True
         self.canvas_scale = 7.0
-        self.offset_x = 0.0
-        self.offset_y = 0.0
-        self.pan_x = 0
-        self.pan_y = 0
-
+        self.offset_x = self.offset_y = 0.0
+        self.pan_x = self.pan_y = 0.0
         self._ref_image: Image.Image | None = None
-        self._ref_photo: ImageTk.PhotoImage | None = None
-        self.ref_visible_var = tk.BooleanVar(value=True)
-        self.ref_free_move_var = tk.BooleanVar(value=True)
-        self.ref_scale_var = tk.DoubleVar(value=1.0)
-        self.ref_rotation_var = tk.DoubleVar(value=0.0)
-        self.ref_x_var = tk.DoubleVar(value=0.0)
-        self.ref_y_var = tk.DoubleVar(value=0.0)
-        self.ref_alpha_var = tk.DoubleVar(value=0.5)
-
+        self.ref_visible_var = True
+        self.ref_free_move_var = True
+        self.ref_scale_var = Value(1.0)
+        self.ref_rotation_var = Value(0.0)
+        self.ref_x_var = Value(0.0)
+        self.ref_y_var = Value(0.0)
+        self.ref_alpha_var = Value(0.5)
         self._build_ui()
         self.history.append(self._serialize_doc())
 
     def _build_ui(self) -> None:
-        configure_theme(self)
-        self.configure(bg=BG_TOP)
-
-        topbar = tk.Frame(self, bg=BG_TOP, height=42, highlightbackground=BORDER, highlightthickness=1)
-        topbar.pack(fill="x")
-        topbar.pack_propagate(False)
-
-        brand = tk.Label(topbar, text="WT  SIGHT TOOL", bg=BG_TOP, fg=FG_TEXT, font=("Segoe UI", 9, "bold"))
-        brand.pack(side="left", padx=(12, 10), pady=8)
-
-        file_menu = tk.Menu(self, tearoff=False, bg=BG_PANEL, fg=FG_TEXT,
-                            activebackground=ACCENT, activeforeground="#ffffff",
-                            relief="flat", bd=0)
-        file_menu.add_command(label="Новый прицел", command=self.new_sight)
-        file_menu.add_command(label="Открыть проект...", command=self.open_project)
-        file_menu.add_command(label="Сохранить проект", command=self.save_project)
-        file_menu.add_separator()
-        file_menu.add_command(label="Импорт .blk...", command=self.import_blk)
-        file_menu.add_command(label="Экспорт .blk...", command=self.export_blk)
-        file_menu.add_separator()
-        file_menu.add_command(label="Выход", command=self.destroy)
-
-        file_button = tk.Menubutton(
-            topbar, text="Файл", bg=BG_TOP, fg=FG_MUTED, activebackground=BG_CARD,
-            activeforeground=FG_TEXT, relief="flat", bd=0, padx=10, pady=8,
-            font=("Segoe UI", 9), menu=file_menu,
-        )
-        file_button.pack(side="left")
-
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True)
-        self.sight_frame = ttk.Frame(self.notebook)
-        self.skin_frame = SkinEditorFrame(self.notebook)
-        self.notebook.add(self.sight_frame, text="Прицел")
-        self.notebook.add(self.skin_frame, text="Скины")
-        style = ttk.Style(self)
-        style.configure("TNotebook", tabmargins=(8, 4, 8, 0), background=BG_TOP)
-        style.configure(
-            "TNotebook.Tab",
-            background=BG_TOP,
-            foreground=FG_MUTED,
-            padding=(18, 9),
-            borderwidth=0,
-            font=("Segoe UI", 9, "bold"),
-        )
-        style.map(
-            "TNotebook.Tab",
-            background=[("selected", BG_PANEL), ("active", BG_CARD)],
-            foreground=[("selected", FG_TEXT), ("active", FG_TEXT)],
-        )
-
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+        self.setCentralWidget(central)
         self._build_sight_ui()
+        self.skin_frame = SkinEditorFrame(self)
+        self.tabs.addTab(self.skin_frame, "Скины")
+        menu = self.menuBar().addMenu("Файл")
+        actions = (
+            ("Новый прицел", self.new_sight, QKeySequence.StandardKey.New),
+            ("Открыть проект...", self.open_project, QKeySequence.StandardKey.Open),
+            ("Сохранить проект", self.save_project, QKeySequence.StandardKey.Save),
+            ("Импорт .blk...", self.import_blk, None),
+            ("Экспорт .blk...", self.export_blk, None),
+        )
+        for label, callback, shortcut in actions:
+            action = QAction(label, self)
+            action.triggered.connect(callback)
+            if shortcut is not None:
+                action.setShortcut(shortcut)
+            menu.addAction(action)
+        menu.addSeparator()
+        settings = QAction("Настройки...", self)
+        settings.triggered.connect(self._show_settings_info)
+        menu.addAction(settings)
+        menu.addSeparator()
+        exit_action = QAction("Выход", self)
+        exit_action.triggered.connect(self.close)
+        menu.addAction(exit_action)
+        self.statusBar().showMessage("Готово")
+        self.update_status()
 
-        self.bind_all("<Control-KeyPress>", self._on_ctrl_keypress)
-        self.bind_all("<Delete>", self._on_delete_hotkey)
-        self.bind_all("<KeyPress>", self._on_tool_hotkey)
-
-    def _on_ctrl_keypress(self, event: tk.Event) -> str | None:
-        if isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Spinbox, ttk.Spinbox)):
-            return None
-        settings_window = getattr(self, "_settings_window", None)
-        if settings_window is not None:
-            try:
-                if event.widget.winfo_toplevel() is settings_window:
-                    return None
-            except tk.TclError:
-                pass
-        code = event.keycode
-        if code == 90:
-            self._on_undo_shortcut(event)
-            return "break"
-        if code == 89:
-            self._on_redo_shortcut(event)
-            return "break"
-        if code == 83:
+    def keyPressEvent(self, event) -> None:
+        focus = QApplication.focusWidget()
+        if self.tabs.currentWidget() is self.skin_frame:
+            if event.matches(QKeySequence.StandardKey.Redo) or self._matches_control_key(
+                event, Qt.Key.Key_Y, "н"
+            ):
+                self.skin_frame.redo()
+                return
+            if event.matches(QKeySequence.StandardKey.Undo) or self._matches_control_key(
+                event, Qt.Key.Key_Z, "я"
+            ):
+                self.skin_frame.undo()
+                return
+            if self._matches_control_key(event, Qt.Key.Key_S, "ы"):
+                self.save_project()
+                return
+            if self._matches_control_key(event, Qt.Key.Key_N, "т"):
+                self.new_sight()
+                return
+            if self._matches_control_key(event, Qt.Key.Key_O, "щ"):
+                self.open_project()
+                return
+            super().keyPressEvent(event)
+            return
+        if isinstance(focus, QWidget) and focus.focusPolicy() & Qt.FocusPolicy.StrongFocus:
+            if focus.metaObject().className() in {
+                "QLineEdit", "QSpinBox", "QDoubleSpinBox", "QComboBox", "QPlainTextEdit"
+            }:
+                super().keyPressEvent(event)
+                return
+        if event.matches(QKeySequence.StandardKey.Redo) or self._matches_control_key(
+            event, Qt.Key.Key_Y, "н"
+        ):
+            self.redo()
+        elif event.matches(QKeySequence.StandardKey.Undo) or self._matches_control_key(
+            event, Qt.Key.Key_Z, "я"
+        ):
+            self.undo()
+        elif event.matches(QKeySequence.StandardKey.Save) or self._matches_control_key(
+            event, Qt.Key.Key_S, "ы"
+        ):
             self.save_project()
-            return "break"
-        if code == 68:
+        elif self._matches_control_key(event, Qt.Key.Key_D, "в"):
             self.duplicate_selected()
-            return "break"
-        if code == 65:
-            self._clear_selection(event)
-            return "break"
-        return None
+        elif self._matches_control_key(event, Qt.Key.Key_A, "ф"):
+            self._clear_selection()
+        elif self._matches_control_key(event, Qt.Key.Key_N, "т"):
+            self.new_sight()
+        elif self._matches_control_key(event, Qt.Key.Key_O, "щ"):
+            self.open_project()
+        elif event.key() == Qt.Key.Key_Delete:
+            self.delete_selected()
+        elif self.tool == "hatch" and event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
+            self.commit_hatch()
+        elif not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            tools_by_key = {
+                Qt.Key.Key_R: "ref_move",
+                Qt.Key.Key_L: "line",
+                Qt.Key.Key_C: "freehand",
+                Qt.Key.Key_Q: "quad",
+                Qt.Key.Key_H: "hatch",
+                Qt.Key.Key_S: "select",
+            }
+            tools_by_text = {
+                "к": "ref_move",
+                "д": "line",
+                "с": "freehand",
+                "й": "quad",
+                "р": "hatch",
+                "ы": "select",
+            }
+            tool = tools_by_key.get(event.key()) or tools_by_text.get(event.text().casefold())
+            if tool:
+                self.set_tool(tool)
+            else:
+                super().keyPressEvent(event)
+        else:
+            super().keyPressEvent(event)
 
-    def _on_delete_hotkey(self, event: tk.Event) -> str | None:
-        if isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Spinbox, ttk.Spinbox)):
-            return None
-        settings_window = getattr(self, "_settings_window", None)
-        if settings_window is not None:
-            try:
-                if event.widget.winfo_toplevel() is settings_window:
-                    return None
-            except tk.TclError:
-                pass
-        if self.notebook.index(self.notebook.select()) == 1:
-            return None
-        self.delete_selected()
-        return "break"
+    @staticmethod
+    def _matches_control_key(event, key: Qt.Key, russian_text: str) -> bool:
+        return (
+            event.modifiers() == Qt.KeyboardModifier.ControlModifier
+            and (event.key() == key or event.text().casefold() == russian_text)
+        )
 
-    def _on_tool_hotkey(self, event: tk.Event) -> str | None:
-        if isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Spinbox, ttk.Spinbox)):
-            return None
-        settings_window = getattr(self, "_settings_window", None)
-        if settings_window is not None:
-            try:
-                if event.widget.winfo_toplevel() is settings_window:
-                    return None
-            except tk.TclError:
-                pass
-        if event.state & 0x0004:
-            return None
-        if self.notebook.index(self.notebook.select()) == 1:
-            return None
-        tools = {
-            "r": "ref_move",
-            "l": "line",
-            "c": "freehand",
-            "q": "quad",
-            "h": "hatch",
-            "s": "select",
-        }
-        tool = tools.get(event.char.lower())
-        if tool is None:
-            return None
-        self.set_tool(tool)
-        return "break"
-
-    def _clear_selection(self, _event: tk.Event | None = None) -> str:
+    def _clear_selection(self) -> None:
         self.selection = None
         self.draw_canvas()
         self.update_status()
-        return "break"
 
     def _load_settings(self) -> None:
         defaults = {
-            "language": "RU",
             "canvas_background": "#d4d8df",
             "show_grid": True,
             "show_crosshair": True,
@@ -262,117 +255,99 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
             "user_sights_path": "",
             "user_skins_path": "",
         }
-        data = defaults
         try:
             loaded = json.loads(self.settings_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                data = {**defaults, **loaded}
+                defaults.update(loaded)
         except (OSError, json.JSONDecodeError):
             pass
-
-        self.settings_language = str(data["language"])
-        self.doc.canvas_background = str(data["canvas_background"])
-        self.show_canvas_grid = tk.BooleanVar(value=bool(data["show_grid"]))
-        self.show_canvas_crosshair = tk.BooleanVar(value=bool(data["show_crosshair"]))
-        self.show_canvas_hints = tk.BooleanVar(value=bool(data["show_hints"]))
-        self.save_reference_in_project = tk.BooleanVar(value=bool(data["save_reference"]))
-        self.wt_game_path = tk.StringVar(value=str(data["game_path"]))
-        self.wt_user_sights_path = tk.StringVar(value=str(data["user_sights_path"]))
-        self.wt_user_skins_path = tk.StringVar(value=str(data["user_skins_path"]))
+        self.doc.canvas_background = str(defaults["canvas_background"])
+        self.show_canvas_grid = bool(defaults["show_grid"])
+        self.show_canvas_crosshair = bool(defaults["show_crosshair"])
+        self.show_canvas_hints = bool(defaults["show_hints"])
+        self.save_reference_in_project = bool(defaults["save_reference"])
+        self.wt_game_path = str(defaults["game_path"])
+        self.wt_user_sights_path = str(defaults["user_sights_path"])
+        self.wt_user_skins_path = str(defaults["user_skins_path"])
 
     def _save_settings(self) -> None:
         data = {
-            "language": self.settings_language,
             "canvas_background": self.doc.canvas_background,
-            "show_grid": self.show_canvas_grid.get(),
-            "show_crosshair": self.show_canvas_crosshair.get(),
-            "show_hints": self.show_canvas_hints.get(),
-            "save_reference": self.save_reference_in_project.get(),
-            "game_path": self.wt_game_path.get(),
-            "user_sights_path": self.wt_user_sights_path.get(),
-            "user_skins_path": self.wt_user_skins_path.get(),
+            "show_grid": self.show_canvas_grid,
+            "show_crosshair": self.show_canvas_crosshair,
+            "show_hints": self.show_canvas_hints,
+            "save_reference": self.save_reference_in_project,
+            "game_path": self.wt_game_path,
+            "user_sights_path": self.wt_user_sights_path,
+            "user_skins_path": self.wt_user_skins_path,
         }
         try:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
             self.settings_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         except OSError as exc:
-            messagebox.showerror("Настройки", f"Не удалось сохранить настройки:\n{exc}")
-        self._apply_settings()
+            QMessageBox.critical(self, "Настройки", f"Не удалось сохранить настройки:\n{exc}")
 
     def _reset_settings(self) -> None:
-        self.settings_language = "RU"
         self.doc.canvas_background = "#d4d8df"
-        self.show_canvas_grid.set(True)
-        self.show_canvas_crosshair.set(True)
-        self.show_canvas_hints.set(True)
-        self.save_reference_in_project.set(True)
-        self.wt_game_path.set("")
-        self.wt_user_sights_path.set("")
-        self.wt_user_skins_path.set("")
+        self.show_canvas_grid = self.show_canvas_crosshair = self.show_canvas_hints = True
+        self.save_reference_in_project = True
+        self.wt_game_path = self.wt_user_sights_path = self.wt_user_skins_path = ""
         self._apply_settings()
+        self._save_settings()
 
     def _apply_settings(self) -> None:
-        if hasattr(self, "canvas"):
-            try:
-                self.canvas.configure(bg=self.doc.canvas_background)
-            except tk.TclError:
-                self.doc.canvas_background = "#d4d8df"
-                self.canvas.configure(bg=self.doc.canvas_background)
         if hasattr(self, "bottom_bar"):
-            if self.show_canvas_hints.get():
-                self.bottom_bar.pack(side="bottom", fill="x")
-            else:
-                self.bottom_bar.pack_forget()
+            self.bottom_bar.setVisible(self.show_canvas_hints)
         self.draw_canvas()
-
-    def _on_undo_shortcut(self, _e: tk.Event) -> None:
-        if self.notebook.index(self.notebook.select()) == 1:
-            self.skin_frame.undo()
-        else:
-            self.undo()
-
-    def _on_redo_shortcut(self, _e: tk.Event) -> None:
-        if self.notebook.index(self.notebook.select()) == 1:
-            self.skin_frame.redo()
-        else:
-            self.redo()
 
     def set_tool(self, tool: str) -> None:
+        if tool == self.tool:
+            self._render_tool_panel()
+            return
+        self._cancel_active_interaction()
         self.tool = tool
-        self.tool_var.set(tool)
-        self.pending_points.clear()
         self._render_tool_panel()
         self.draw_canvas()
+        self.update_status()
+
+    def _cancel_active_interaction(self) -> None:
+        if self.drawing is not None:
+            self.doc.primitives[:] = [item for item in self.doc.primitives if item is not self.drawing]
+            self.drawing = None
+        if self._dragging_ref or (
+            self.tool == "select" and self.selection is not None and self._drag_last is not None
+        ):
+            self._snapshot()
+        self.pending_points.clear()
+        self._hatch_cursor_point = None
+        self._dragging_ref = False
+        self._drag_last = None
+        self._snap_marker = None
 
     def commit_hatch(self) -> None:
         if len(self.pending_points) < 3:
-            messagebox.showwarning("Штриховка", "Поставьте минимум 3 точки контура на холсте.")
+            QMessageBox.warning(self, "Штриховка", "Поставьте минимум 3 точки контура на холсте.")
+            return
+        if polygon_has_self_intersections(self.pending_points):
+            self.statusBar().showMessage("Контур штриховки пересекается; исправьте точки перед завершением.", 5000)
             return
         self.doc.primitives.append(
             Primitive(
                 kind="hatch",
                 points=list(self.pending_points),
-                hatch_angle=float(self.hatch_angle_var.get()),
-                hatch_spacing=max(0.025, float(self.hatch_spacing_var.get()) / 4.0),
+                hatch_angle=self.hatch_angle,
+                hatch_spacing=max(0.025, self.hatch_spacing / 4.0),
             )
         )
         self._snapshot()
         self.pending_points.clear()
+        self._hatch_cursor_point = None
         self.update_status()
         self.draw_canvas()
 
     def cancel_pending_points(self) -> None:
         self.pending_points.clear()
-        self.draw_canvas()
-
-    def _on_object_list_select(self, _event: tk.Event) -> None:
-        sel = self.objects_list.selection()
-        if not sel:
-            return
-        try:
-            self.selection = int(sel[0])
-        except (TypeError, ValueError):
-            return
+        self._hatch_cursor_point = None
         self.draw_canvas()
 
     def delete_selected(self) -> None:
@@ -387,19 +362,19 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
     def duplicate_selected(self) -> None:
         if self.selection is None or not (0 <= self.selection < len(self.doc.primitives)):
             return
-        src = self.doc.primitives[self.selection]
-        dup = Primitive(
-            kind=src.kind,
-            points=[(round(p[0] + 2.0, 3), round(p[1] - 2.0, 3)) for p in src.points],
-            width=src.width,
-            color=src.color,
-            visible=src.visible,
-            filled=src.filled,
-            hatch_angle=src.hatch_angle,
-            hatch_spacing=src.hatch_spacing,
-            smooth_tolerance=src.smooth_tolerance,
+        source = self.doc.primitives[self.selection]
+        duplicate = Primitive(
+            kind=source.kind,
+            points=[(round(x + 2.0, 3), round(y - 2.0, 3)) for x, y in source.points],
+            width=source.width,
+            color=source.color,
+            visible=source.visible,
+            filled=source.filled,
+            hatch_angle=source.hatch_angle,
+            hatch_spacing=source.hatch_spacing,
+            smooth_tolerance=source.smooth_tolerance,
         )
-        self.doc.primitives.append(dup)
+        self.doc.primitives.append(duplicate)
         self._snapshot()
         self.selection = len(self.doc.primitives) - 1
         self.draw_canvas()
@@ -408,13 +383,13 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
     def move_layer(self, delta: int) -> None:
         if self.selection is None:
             return
-        new_idx = self.selection + delta
-        if not (0 <= new_idx < len(self.doc.primitives)):
+        new_index = self.selection + delta
+        if not (0 <= new_index < len(self.doc.primitives)):
             return
-        prims = self.doc.primitives
-        prims[self.selection], prims[new_idx] = prims[new_idx], prims[self.selection]
+        primitives = self.doc.primitives
+        primitives[self.selection], primitives[new_index] = primitives[new_index], primitives[self.selection]
         self._snapshot()
-        self.selection = new_idx
+        self.selection = new_index
         self.draw_canvas()
         self.update_status()
 
@@ -443,17 +418,17 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
             "background": self.doc.canvas_background,
             "primitives": [
                 {
-                    "kind": p.kind,
-                    "points": p.points,
-                    "width": p.width,
-                    "color": p.color,
-                    "visible": p.visible,
-                    "filled": p.filled,
-                    "hatch_angle": p.hatch_angle,
-                    "hatch_spacing": p.hatch_spacing,
-                    "smooth_tolerance": p.smooth_tolerance,
+                    "kind": item.kind,
+                    "points": item.points,
+                    "width": item.width,
+                    "color": item.color,
+                    "visible": item.visible,
+                    "filled": item.filled,
+                    "hatch_angle": item.hatch_angle,
+                    "hatch_spacing": item.hatch_spacing,
+                    "smooth_tolerance": item.smooth_tolerance,
                 }
-                for p in self.doc.primitives
+                for item in self.doc.primitives
             ],
             "reference": (
                 {
@@ -466,7 +441,7 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
                     "visible": self.doc.reference.visible,
                     "locked": self.doc.reference.locked,
                 }
-                if self.doc.reference is not None and self.save_reference_in_project.get()
+                if self.doc.reference is not None and self.save_reference_in_project
                 else None
             ),
             "preserved_blocks": self.doc.preserved_blocks,
@@ -477,26 +452,24 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
         data = json.loads(state)
         self.doc.name = data["name"]
         self.doc.canvas_background = data["background"]
-        self.canvas.configure(bg=self.doc.canvas_background)
         self.doc.primitives = [
             Primitive(
-                kind=p["kind"],
-                points=[tuple(point) for point in p["points"]],
-                width=p["width"],
-                color=p["color"],
-                visible=p["visible"],
-                filled=p.get("filled", False),
-                hatch_angle=p.get("hatch_angle", 45.0),
-                hatch_spacing=p.get("hatch_spacing", 2.0),
-                smooth_tolerance=p.get("smooth_tolerance", 0.25),
+                kind=item["kind"],
+                points=[tuple(point) for point in item["points"]],
+                width=item["width"],
+                color=item["color"],
+                visible=item["visible"],
+                filled=item.get("filled", False),
+                hatch_angle=item.get("hatch_angle", 45.0),
+                hatch_spacing=item.get("hatch_spacing", 2.0),
+                smooth_tolerance=item.get("smooth_tolerance", 0.25),
             )
-            for p in data["primitives"]
+            for item in data["primitives"]
         ]
         ref_data = data.get("reference")
+        self._ref_image = None
         if ref_data is None:
             self.doc.reference = None
-            self._ref_image = None
-            self._ref_photo = None
         else:
             self.doc.reference = Reference(
                 path=ref_data.get("path", ""),
@@ -508,24 +481,21 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
                 visible=ref_data.get("visible", True),
                 locked=ref_data.get("locked", False),
             )
-            self.ref_visible_var.set(self.doc.reference.visible)
-            self.ref_free_move_var.set(not self.doc.reference.locked)
+            self.ref_visible_var = self.doc.reference.visible
+            self.ref_free_move_var = not self.doc.reference.locked
             self.ref_scale_var.set(self.doc.reference.scale)
             self.ref_rotation_var.set(self.doc.reference.rotation)
             self.ref_x_var.set(self.doc.reference.x)
             self.ref_y_var.set(self.doc.reference.y)
             self.ref_alpha_var.set(self.doc.reference.alpha)
-            self._ref_image = None
-            self._ref_photo = None
             if self.doc.reference.path:
                 try:
                     self._ref_image = Image.open(self.doc.reference.path).convert("RGBA")
                 except (OSError, ValueError):
                     self.doc.reference = None
-                    self._ref_image = None
-                    self._ref_photo = None
         self.doc.preserved_blocks = data.get("preserved_blocks", "")
         self.selection = None
+        self._render_tool_panel()
         self.draw_canvas()
         self.update_status()
 
@@ -539,20 +509,22 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
         self.draw_canvas()
         self.update_status()
 
-    def save_project(self, _event=None) -> str | None:
+    def save_project(self, _checked=False) -> str | None:
         path = self.project_path
         if path is None:
-            chosen = filedialog.asksaveasfilename(defaultextension=".wttool", filetypes=[("WT Tool project", "*.wttool")])
-            if not chosen:
+            filename, _ = QFileDialog.getSaveFileName(self, "Сохранить проект", "", "WT Tool project (*.wttool)")
+            if not filename:
                 return None
-            path = Path(chosen)
+            path = Path(filename)
+            if path.suffix.lower() != ".wttool":
+                path = path.with_suffix(".wttool")
         path.write_text(self._serialize_doc(), encoding="utf-8")
         self.project_path = path
         self.update_status()
         return str(path)
 
     def open_project(self) -> None:
-        filename = filedialog.askopenfilename(filetypes=[("WT Tool project", "*.wttool")])
+        filename, _ = QFileDialog.getOpenFileName(self, "Открыть проект", "", "WT Tool project (*.wttool)")
         if not filename:
             return
         state = Path(filename).read_text(encoding="utf-8")
@@ -562,7 +534,7 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
         self.future.clear()
 
     def import_blk(self) -> None:
-        filename = filedialog.askopenfilename(filetypes=[("Dagor BLK", "*.blk")])
+        filename, _ = QFileDialog.getOpenFileName(self, "Импорт .blk", "", "Dagor BLK (*.blk)")
         if not filename:
             return
         text = Path(filename).read_text(encoding="utf-8-sig", errors="replace")
@@ -572,36 +544,126 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
         self.selection = None
         self.history = [self._serialize_doc()]
         self.future.clear()
+        self._fit_canvas_to_primitives()
         self.draw_canvas()
         self.update_status()
-        msg = f"Импортировано элементов: {len(doc.primitives)}.\nНеграфические блоки сохранены."
+        message = f"Импортировано элементов: {len(doc.primitives)}.\nНеграфические блоки сохранены."
         if warnings:
-            msg += "\n\nПредупреждения:\n" + "\n".join(warnings[:5])
-        messagebox.showinfo("Импорт .blk", msg)
+            message += "\n\nПредупреждения:\n" + "\n".join(warnings[:5])
+        QMessageBox.information(self, "Импорт .blk", message)
+
+    def _fit_canvas_to_primitives(self) -> None:
+        points = [point for item in self.doc.primitives for point in item.points]
+        if not points:
+            return
+        extent_x = max(abs(point[0]) for point in points)
+        extent_y = max(abs(point[1]) for point in points)
+        available_x = max(1.0, self.canvas.width() / 2 - 24)
+        available_y = max(1.0, self.canvas.height() / 2 - 24)
+        scale_x = available_x / extent_x if extent_x else 300.0
+        scale_y = available_y / extent_y if extent_y else 300.0
+        self.canvas_scale = max(0.5, min(7.0, scale_x, scale_y))
+        self.offset_x = self.offset_y = 0.0
 
     def export_blk(self) -> str | None:
         if not self.doc.primitives and not self.doc.preserved_blocks.strip():
-            messagebox.showwarning("Экспорт .blk", "Холст пуст. Добавьте хотя бы один элемент.")
+            QMessageBox.warning(self, "Экспорт .blk", "Холст пуст. Добавьте хотя бы один элемент.")
             return None
-        filename = filedialog.asksaveasfilename(defaultextension=".blk", filetypes=[("Dagor BLK", "*.blk")])
+
+        export_dir = Path(self.wt_user_sights_path).expanduser() if self.wt_user_sights_path.strip() else None
+        sights_root = _find_usersights_root(export_dir) if export_dir is not None else None
+        if sights_root is None and self.wt_game_path.strip():
+            game_dir = Path(self.wt_game_path).expanduser()
+            game_sights_dir = game_dir if game_dir.name.casefold() == "usersights" else game_dir / "UserSights"
+            sights_root = _find_usersights_root(game_sights_dir)
+            if sights_root is not None:
+                export_dir = game_sights_dir
+        if sights_root is None:
+            selected_dir = QFileDialog.getExistingDirectory(
+                self,
+                "Выберите папку UserSights или подпапку прицелов",
+                str(export_dir or self.wt_game_path or Path.home()),
+            )
+            if not selected_dir:
+                return None
+            export_dir = Path(selected_dir).expanduser().resolve()
+            sights_root = _find_usersights_root(export_dir)
+            if sights_root is None:
+                QMessageBox.warning(
+                    self,
+                    "Экспорт .blk",
+                    "Выберите папку UserSights или существующую подпапку внутри неё.",
+                )
+                return None
+        if export_dir is None:
+            export_dir = sights_root
+        if not export_dir.is_dir():
+            export_dir = sights_root
+        if self.wt_user_sights_path != str(export_dir):
+            self.wt_user_sights_path = str(export_dir)
+            self._save_settings()
+
+        default_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", self.doc.name).strip(" .")
+        if not default_name:
+            default_name = "Untitled"
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Экспорт прицела в UserSights",
+            str(export_dir / f"{default_name}.blk"),
+            "Dagor BLK (*.blk)",
+        )
         if not filename:
             return None
         path = Path(filename)
-        if path.exists() and self.auto_backup.get():
-            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
-        path.write_text("\n".join(export_primitive_lines(self.doc)), encoding="utf-8")
+        if path.suffix.lower() != ".blk":
+            path = path.with_suffix(".blk")
+        try:
+            path.resolve().relative_to(sights_root.resolve())
+        except ValueError:
+            QMessageBox.warning(
+                self,
+                "Экспорт .blk",
+                f"Сохраните прицел в папке UserSights или её подпапке:\n{sights_root}",
+            )
+            return None
+        if path.exists():
+            answer = QMessageBox.question(
+                self,
+                "Перезаписать прицел?",
+                f"Файл уже существует:\n{path}\n\nПерезаписать?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return None
+            if self.auto_backup:
+                try:
+                    shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+                except OSError as exc:
+                    QMessageBox.critical(self, "Экспорт .blk", f"Не удалось создать резервную копию:\n{exc}")
+                    return None
+        try:
+            path.write_text("\n".join(export_primitive_lines(self.doc)), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.critical(self, "Экспорт .blk", f"Не удалось записать файл:\n{path}\n\n{exc}")
+            return None
         self.update_status()
-        messagebox.showinfo("Экспорт .blk", f"Прицел сохранён:\n{path}")
+        QMessageBox.information(
+            self,
+            "Экспорт .blk",
+            f"Прицел сохранён внутри папки UserSights:\n{path}\n\n"
+            "Если игра уже запущена, вернитесь к списку прицелов или перезапустите игру.",
+        )
         return str(path)
 
     def import_reference(self) -> None:
-        filename = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp")])
+        filename, _ = QFileDialog.getOpenFileName(self, "Выбрать референс", "", "Images (*.png *.jpg *.jpeg *.bmp)")
         if not filename:
             return
         try:
             self._ref_image = Image.open(filename).convert("RGBA")
-        except Exception as exc:
-            messagebox.showerror("Референс", f"Не удалось открыть изображение:\n{exc}")
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Референс", f"Не удалось открыть изображение:\n{exc}")
             return
         self.doc.reference = Reference(
             path=filename,
@@ -610,8 +672,8 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
             scale=self.ref_scale_var.get(),
             rotation=self.ref_rotation_var.get(),
             alpha=self.ref_alpha_var.get(),
-            visible=self.ref_visible_var.get(),
-            locked=not self.ref_free_move_var.get(),
+            visible=self.ref_visible_var,
+            locked=not self.ref_free_move_var,
         )
         self._snapshot()
         self.draw_canvas()
@@ -619,16 +681,13 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
     def _sync_ref_controls(self) -> None:
         if self.doc.reference is None:
             return
-        try:
-            self.doc.reference.visible = self.ref_visible_var.get()
-            self.doc.reference.locked = not self.ref_free_move_var.get()
-            self.doc.reference.scale = round(float(self.ref_scale_var.get()), 3)
-            self.doc.reference.rotation = round(float(self.ref_rotation_var.get()), 2)
-            self.doc.reference.x = round(float(self.ref_x_var.get()), 3)
-            self.doc.reference.y = round(float(self.ref_y_var.get()), 3)
-            self.doc.reference.alpha = round(float(self.ref_alpha_var.get()), 3)
-        except (tk.TclError, ValueError):
-            return
+        self.doc.reference.visible = self.ref_visible_var
+        self.doc.reference.locked = not self.ref_free_move_var
+        self.doc.reference.scale = round(float(self.ref_scale_var.get()), 3)
+        self.doc.reference.rotation = round(float(self.ref_rotation_var.get()), 2)
+        self.doc.reference.x = round(float(self.ref_x_var.get()), 3)
+        self.doc.reference.y = round(float(self.ref_y_var.get()), 3)
+        self.doc.reference.alpha = round(float(self.ref_alpha_var.get()), 3)
         self._snapshot()
         self.draw_canvas()
 
@@ -644,33 +703,36 @@ class App(tk.Tk, SightUIMixin, SightCanvasMixin):
     def clear_reference(self) -> None:
         self.doc.reference = None
         self._ref_image = None
-        self._ref_photo = None
         self._snapshot()
         self.draw_canvas()
 
     def update_status(self, cursor: Point | None = None) -> None:
+        if not hasattr(self, "objects_list"):
+            return
         count = len(self.doc.primitives)
-        text = "\n".join(export_primitive_lines(self.doc)).encode("utf-8")
-        pos = f" | ({cursor[0]:.1f}, {cursor[1]:.1f})" if cursor else ""
-        self.status_var.set(f"Объектов: {count} | BLK: {len(text)} байт{pos}")
-        self.objects_title_var.set(f"Объекты ({count})")
-
-        for item in self.objects_list.get_children():
-            self.objects_list.delete(item)
-        for idx, p in enumerate(self.doc.primitives):
-            kind_names = {
-                "line": "Линия",
-                "freehand": "Кривая",
-                "quad": "Четырёхугольник",
-                "hatch": "Штриховка",
-            }
-            self.objects_list.insert("", tk.END, iid=str(idx), values=(kind_names.get(p.kind, p.kind),))
+        data_size = len("\n".join(export_primitive_lines(self.doc)).encode("utf-8"))
+        position = f" | ({cursor[0]:.1f}, {cursor[1]:.1f})" if cursor else ""
+        self.status_label.setText(f"Объектов: {count} | BLK: {data_size} байт{position}")
+        self.objects_title_label.setText(f"Объекты ({count})")
+        blocker = QSignalBlocker(self.objects_list)
+        self.objects_list.clear()
+        names = {
+            "line": "Линия", "freehand": "Кривая",
+            "quad": "Четырёхугольник", "hatch": "Штриховка",
+        }
+        for item in self.doc.primitives:
+            self.objects_list.addItem(names.get(item.kind, item.kind))
         if self.selection is not None and 0 <= self.selection < count:
-            self.objects_list.selection_set(str(self.selection))
+            self.objects_list.setCurrentRow(self.selection)
+        del blocker
 
 
 def main() -> None:
-    App().mainloop()
+    app = QApplication.instance() or QApplication(sys.argv)
+    configure_theme(app)
+    window = App()
+    window.show()
+    app.exec()
 
 
 if __name__ == "__main__":
