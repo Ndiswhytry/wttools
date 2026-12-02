@@ -11,6 +11,7 @@ except ImportError:
 
 
 Point = tuple[float, float]
+MIN_FREEHAND_TOLERANCE = 0.05
 
 DEFAULT_WT_HEADER = """\
 crosshairHorSize:p2 = 0, 0
@@ -80,6 +81,24 @@ def simplify_points(points: list[Point], tolerance: float) -> list[Point]:
         right = simplify_points(points[index:], tolerance)
         return left[:-1] + right
     return [points[0], points[-1]]
+
+
+def split_freehand_to_lines(primitive: Primitive) -> list[Primitive]:
+    """Split one continuous freehand stroke into independent line objects."""
+    if len(primitive.points) < 2:
+        return []
+    points = primitive.points
+    return [
+        Primitive(
+            kind="line",
+            points=[points[index], points[index + 1]],
+            width=primitive.width,
+            color=primitive.color,
+            visible=primitive.visible,
+            smooth_tolerance=primitive.smooth_tolerance,
+        )
+        for index in range(len(points) - 1)
+    ]
 
 
 def generate_hatch_segments(points: list[Point], angle_deg: float, spacing: float) -> list[tuple[Point, Point]]:

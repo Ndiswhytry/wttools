@@ -5,9 +5,9 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 try:
-    from .models import Point, Primitive, generate_hatch_segments
+    from .models import Point, Primitive, generate_hatch_segments, split_freehand_to_lines
 except ImportError:
-    from models import Point, Primitive, generate_hatch_segments
+    from models import Point, Primitive, generate_hatch_segments, split_freehand_to_lines
 
 
 CANVAS_BOUND_X = 64.0
@@ -95,6 +95,7 @@ class SightCanvasMixin:
     def canvas_left_down(self, event: tk.Event) -> None:
         if self.tool == "ref_move":
             if self.doc.reference and self.ref_free_move_var.get():
+                self._snapshot()
                 self._drag_last = self._raw_world(event)
                 self._dragging_ref = True
             return
@@ -109,6 +110,8 @@ class SightCanvasMixin:
                 and self.doc.reference.visible
                 and self.ref_free_move_var.get()
             )
+            if self._dragging_ref:
+                self._snapshot()
             self.draw_canvas()
             return
 
@@ -121,8 +124,8 @@ class SightCanvasMixin:
         if self.tool == "quad":
             self.pending_points.append(point)
             if len(self.pending_points) == 4:
-                self._snapshot()
                 self.doc.primitives.append(Primitive(kind="quad", points=list(self.pending_points)))
+                self._snapshot()
                 self.pending_points.clear()
                 self.update_status()
             self.draw_canvas()
@@ -132,7 +135,7 @@ class SightCanvasMixin:
         self.drawing = Primitive(
             kind=self.tool,
             points=[point],
-            smooth_tolerance=float(self.smooth_tolerance_var.get()),
+            smooth_tolerance=max(0.05, float(self.smooth_tolerance_var.get())),
         )
         self.doc.primitives.append(self.drawing)
         self.draw_canvas()
@@ -175,6 +178,7 @@ class SightCanvasMixin:
         if self._dragging_ref:
             self._dragging_ref = False
             self._drag_last = None
+            self._snapshot()
             return
 
         if self.tool == "select":
@@ -192,6 +196,12 @@ class SightCanvasMixin:
             ):
                 if self.drawing in self.doc.primitives:
                     self.doc.primitives.remove(self.drawing)
+            else:
+                if self.drawing.kind == "freehand":
+                    index = self.doc.primitives.index(self.drawing)
+                    line_objects = split_freehand_to_lines(self.drawing)
+                    self.doc.primitives[index:index + 1] = line_objects
+                self._snapshot()
             self.drawing = None
             self.update_status()
             self.draw_canvas()
@@ -278,21 +288,23 @@ class SightCanvasMixin:
         bx, by = CANVAS_BOUND_X, CANVAS_BOUND_Y
         x_min, y_max = self._screen((-bx, by))
         x_max, y_min = self._screen((bx, -by))
-        step = GRID_STEP_MILS
-        vx = -bx
-        while vx <= bx + 1e-6:
-            gx, _ = self._screen((vx, 0))
-            self.canvas.create_line(gx, y_max, gx, y_min, fill="#b2b2b2")
-            vx += step
-        vy = -by
-        while vy <= by + 1e-6:
-            _, gy = self._screen((0, vy))
-            self.canvas.create_line(x_min, gy, x_max, gy, fill="#b2b2b2")
-            vy += step
-        self.canvas.create_rectangle(x_min, y_max, x_max, y_min, outline="#6f747c", width=2)
+        if self.show_canvas_grid.get():
+            step = GRID_STEP_MILS
+            vx = -bx
+            while vx <= bx + 1e-6:
+                gx, _ = self._screen((vx, 0))
+                self.canvas.create_line(gx, y_max, gx, y_min, fill="#adb4be")
+                vx += step
+            vy = -by
+            while vy <= by + 1e-6:
+                _, gy = self._screen((0, vy))
+                self.canvas.create_line(x_min, gy, x_max, gy, fill="#adb4be")
+                vy += step
+        self.canvas.create_rectangle(x_min, y_max, x_max, y_min, outline="#777f8b", width=2)
 
-        self.canvas.create_line(cx, 0, cx, height, fill="#7a7e85", width=1)
-        self.canvas.create_line(0, cy, width, cy, fill="#7a7e85", width=1)
+        if self.show_canvas_crosshair.get():
+            self.canvas.create_line(cx, 0, cx, height, fill="#8b949f", width=1)
+            self.canvas.create_line(0, cy, width, cy, fill="#8b949f", width=1)
 
         for index, primitive in enumerate(self.doc.primitives):
             if not primitive.visible or len(primitive.points) < 2:

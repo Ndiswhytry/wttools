@@ -9,8 +9,10 @@ from PIL import Image, ImageDraw, ImageTk
 
 try:
     from .dagor import update_replace_tex_in_blk
+    from .ui_theme import BG_CARD, BG_INPUT, BG_PANEL, BG_RAIL, BORDER, FG_MUTED, FG_TEXT
 except ImportError:
     from dagor import update_replace_tex_in_blk
+    from ui_theme import BG_CARD, BG_INPUT, BG_PANEL, BG_RAIL, BORDER, FG_MUTED, FG_TEXT
 
 
 SUPPORTED_TEX_EXTS = {".dds", ".tga", ".png", ".jpg", ".jpeg", ".bmp"}
@@ -87,19 +89,31 @@ class SkinEditorFrame(ttk.Frame):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        left = ttk.Frame(self, width=230)
-        left.pack(side="left", fill="y", padx=4, pady=4)
+        left = tk.Frame(self, width=244, bg=BG_PANEL, highlightbackground=BORDER, highlightthickness=1)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
 
-        ttk.Button(left, text="Открыть папку скина...", command=self.import_skin_folder).pack(fill="x", pady=2)
-        ttk.Button(left, text="Импорт текстуры...", command=self.import_single_texture).pack(fill="x", pady=2)
-        ttk.Button(left, text="Экспорт скина...", command=self.export_skin).pack(fill="x", pady=(2, 8))
+        ttk.Button(left, text="Открыть папку скина...", command=self.import_skin_folder).pack(fill="x", padx=10, pady=(10, 2))
+        ttk.Button(left, text="Импорт текстуры...", command=self.import_single_texture).pack(fill="x", padx=10, pady=2)
+        ttk.Button(left, text="Экспорт скина...", command=self.export_skin).pack(fill="x", padx=10, pady=(2, 8))
 
-        ttk.Label(left, text="Текстуры скина:").pack(anchor="w")
-        self.tex_list = tk.Listbox(left, height=6, bg="#1d2128", fg="#e6edf3", selectbackground="#2f81f7")
-        self.tex_list.pack(fill="x", pady=(2, 8))
+        ttk.Label(left, text="ТЕКСТУРЫ СКИНА", font=("Segoe UI", 8, "bold"), foreground=FG_MUTED).pack(anchor="w", padx=10)
+        self.tex_list = tk.Listbox(
+            left,
+            height=6,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            selectbackground="#5b8def",
+            selectforeground="#ffffff",
+            relief="flat",
+            highlightbackground=BORDER,
+            highlightthickness=1,
+            font=("Segoe UI", 9),
+        )
+        self.tex_list.pack(fill="x", padx=10, pady=(4, 8))
         self.tex_list.bind("<<ListboxSelect>>", self._on_select_texture)
 
-        ttk.Label(left, text="Инструменты:").pack(anchor="w")
+        ttk.Label(left, text="ИНСТРУМЕНТЫ", font=("Segoe UI", 8, "bold"), foreground=FG_MUTED).pack(anchor="w", padx=10)
         tools = [
             ("brush", "Кисть"),
             ("eraser", "Ластик"),
@@ -110,28 +124,28 @@ class SkinEditorFrame(ttk.Frame):
             ("eyedropper", "Пипетка"),
         ]
         for key, label in tools:
-            ttk.Radiobutton(left, text=label, value=key, variable=self.skin_tool).pack(anchor="w")
+            ttk.Radiobutton(left, text=label, value=key, variable=self.skin_tool).pack(anchor="w", padx=10)
 
-        ttk.Label(left, text="Размер:").pack(anchor="w", pady=(8, 0))
-        ttk.Scale(left, from_=1, to=100, variable=self.brush_size, orient="horizontal").pack(fill="x")
+        ttk.Label(left, text="Размер:", foreground=FG_MUTED).pack(anchor="w", padx=10, pady=(8, 0))
+        ttk.Scale(left, from_=1, to=100, variable=self.brush_size, orient="horizontal").pack(fill="x", padx=10)
 
-        ttk.Label(left, text="Непрозрачность (Alpha):").pack(anchor="w", pady=(6, 0))
-        ttk.Scale(left, from_=1, to=255, variable=self.brush_alpha, orient="horizontal").pack(fill="x")
+        ttk.Label(left, text="Непрозрачность (Alpha):", foreground=FG_MUTED).pack(anchor="w", padx=10, pady=(6, 0))
+        ttk.Scale(left, from_=1, to=255, variable=self.brush_alpha, orient="horizontal").pack(fill="x", padx=10)
 
         color_row = ttk.Frame(left)
-        color_row.pack(fill="x", pady=(8, 4))
+        color_row.pack(fill="x", padx=10, pady=(8, 4))
         ttk.Entry(color_row, textvariable=self.brush_color, width=10).pack(side="left", fill="x", expand=True)
         ttk.Button(color_row, text="Цвет...", command=self._pick_color).pack(side="left", padx=(4, 0))
 
         hist_row = ttk.Frame(left)
-        hist_row.pack(fill="x", pady=(6, 2))
+        hist_row.pack(fill="x", padx=10, pady=(6, 2))
         ttk.Button(hist_row, text="Отменить", command=self.undo).pack(side="left", fill="x", expand=True, padx=(0, 2))
         ttk.Button(hist_row, text="Повторить", command=self.redo).pack(side="left", fill="x", expand=True, padx=(2, 0))
 
         self.info_var = tk.StringVar(value="Текстура не загружена")
-        ttk.Label(left, textvariable=self.info_var, wraplength=210).pack(anchor="w", pady=(8, 0))
+        ttk.Label(left, textvariable=self.info_var, wraplength=210, foreground=FG_MUTED).pack(anchor="w", padx=10, pady=(8, 0))
 
-        self.canvas = tk.Canvas(self, bg="#111318", highlightthickness=0)
+        self.canvas = tk.Canvas(self, bg="#15181d", highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.canvas.bind("<ButtonPress-1>", self._on_left_down)
         self.canvas.bind("<B1-Motion>", self._on_left_drag)

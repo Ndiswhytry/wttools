@@ -1,27 +1,46 @@
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
 try:
     from .sight_canvas import CANVAS_BOUND_X, CANVAS_BOUND_Y
+    from .ui_theme import (
+        ACCENT,
+        ACCENT_HOVER,
+        BG_CARD,
+        BG_INPUT,
+        BG_MAIN,
+        BG_PANEL,
+        BG_RAIL,
+        BORDER,
+        DANGER,
+        FG_MUTED,
+        FG_TEXT,
+        FONT_MONO,
+        FONT_TITLE,
+        FONT_UI,
+        make_icon_button,
+    )
 except ImportError:
     from sight_canvas import CANVAS_BOUND_X, CANVAS_BOUND_Y
-
-
-BG_MAIN = "#1e2024"
-BG_RAIL = "#1a1c20"
-BG_PANEL = "#26292e"
-BG_CARD = "#2e3238"
-BG_INPUT = "#212429"
-BORDER = "#3c4149"
-ACCENT = "#4c78a8"
-FG_TEXT = "#e6edf3"
-FG_MUTED = "#9aa1ac"
-
-FONT_UI = ("Segoe UI", 9)
-FONT_TITLE = ("Segoe UI", 10, "bold")
-FONT_MONO = ("Consolas", 9)
+    from ui_theme import (
+        ACCENT,
+        ACCENT_HOVER,
+        BG_CARD,
+        BG_INPUT,
+        BG_MAIN,
+        BG_PANEL,
+        BG_RAIL,
+        BORDER,
+        DANGER,
+        FG_MUTED,
+        FG_TEXT,
+        FONT_MONO,
+        FONT_TITLE,
+        FONT_UI,
+        make_icon_button,
+    )
 
 
 class SightUIMixin:
@@ -47,48 +66,58 @@ class SightUIMixin:
 
         self.tool_var = tk.StringVar(value="ref_move")
         rail_tools = [
-            ("ref_move", "🖼"),
-            ("line", "╱"),
-            ("freehand", "〰"),
-            ("quad", "▢"),
-            ("hatch", "▤"),
-            ("select", "⬈"),
+            ("ref_move", "\ue91b"),
+            ("line", "\ue8f1"),
+            ("freehand", "\ue70f"),
+            ("quad", "\ue739"),
+            ("hatch", "\ue80a"),
+            ("select", "\ue8b2"),
         ]
         for key, icon in rail_tools:
-            tk.Radiobutton(
+            button = tk.Radiobutton(
                 rail,
                 text=icon,
                 value=key,
                 variable=self.tool_var,
                 indicatoron=False,
                 bg=BG_RAIL,
-                fg="#c9ced6",
+                fg=FG_MUTED,
                 selectcolor=ACCENT,
-                activebackground="#2d3138",
-                activeforeground="#ffffff",
+                activebackground=BG_CARD,
+                activeforeground=FG_TEXT,
                 relief="flat",
-                font=("Segoe UI", 13),
+                borderwidth=0,
+                highlightthickness=0,
+                cursor="hand2",
+                font=("Segoe Fluent Icons", 13),
                 command=lambda n=key: self.set_tool(n),
-            ).pack(fill="x", padx=5, pady=3, ipady=4)
+            )
+            button.pack(fill="x", padx=6, pady=3, ipady=5)
+            button.bind("<Enter>", lambda e, b=button: b.configure(bg=BG_CARD))
+            button.bind("<Leave>", lambda e, b=button: b.configure(bg=BG_RAIL) if b.cget("value") != self.tool else None)
 
         tk.Frame(rail, bg=BORDER, height=1).pack(fill="x", padx=8, pady=6)
         tk.Button(
-            rail, text="↶", bg=BG_RAIL, fg="#c9ced6", activebackground="#2d3138", relief="flat", font=("Segoe UI", 12), command=self.undo
-        ).pack(fill="x", padx=5, pady=2)
+            rail, text="\ue7a7", bg=BG_RAIL, fg=FG_MUTED, activebackground=BG_CARD,
+            relief="flat", borderwidth=0, cursor="hand2", font=("Segoe Fluent Icons", 12), command=self.undo
+        ).pack(fill="x", padx=6, pady=2, ipady=4)
         tk.Button(
-            rail, text="↷", bg=BG_RAIL, fg="#c9ced6", activebackground="#2d3138", relief="flat", font=("Segoe UI", 12), command=self.redo
-        ).pack(fill="x", padx=5, pady=2)
+            rail, text="\ue7a6", bg=BG_RAIL, fg=FG_MUTED, activebackground=BG_CARD,
+            relief="flat", borderwidth=0, cursor="hand2", font=("Segoe Fluent Icons", 12), command=self.redo
+        ).pack(fill="x", padx=6, pady=2, ipady=4)
 
         tk.Button(
             rail,
-            text="⚙",
+            text="\ue713",
             bg=BG_RAIL,
             fg=FG_MUTED,
-            activebackground="#2d3138",
+            activebackground=BG_CARD,
             relief="flat",
-            font=("Segoe UI", 12),
+            borderwidth=0,
+            cursor="hand2",
+            font=("Segoe Fluent Icons", 12),
             command=self._show_settings_info,
-        ).pack(side="bottom", fill="x", padx=5, pady=8)
+        ).pack(side="bottom", fill="x", padx=6, pady=8, ipady=4)
 
         # 2. Left scrollable properties panel
         self.left_panel = tk.Frame(main_area, bg=BG_PANEL, width=256, highlightbackground=BORDER, highlightthickness=1)
@@ -121,20 +150,19 @@ class SightUIMixin:
         list_wrap = tk.Frame(right_panel, bg=BG_INPUT, highlightbackground=BORDER, highlightthickness=1)
         list_wrap.pack(fill="both", expand=True, padx=10, pady=4)
         obj_scroll = ttk.Scrollbar(list_wrap, orient="vertical")
-        self.objects_list = tk.Listbox(
+        self.objects_list = ttk.Treeview(
             list_wrap,
-            bg=BG_INPUT,
-            fg=FG_TEXT,
-            selectbackground=ACCENT,
-            relief="flat",
-            highlightthickness=0,
-            font=FONT_MONO,
+            columns=("kind",),
+            show="headings",
+            selectmode="browse",
             yscrollcommand=obj_scroll.set,
         )
+        self.objects_list.heading("kind", text="ОБЪЕКТ")
+        self.objects_list.column("kind", width=180, stretch=True)
         obj_scroll.configure(command=self.objects_list.yview)
         obj_scroll.pack(side="right", fill="y")
         self.objects_list.pack(side="left", fill="both", expand=True)
-        self.objects_list.bind("<<ListboxSelect>>", self._on_object_list_select)
+        self.objects_list.bind("<<TreeviewSelect>>", self._on_object_list_select)
 
         obj_btns = tk.Frame(right_panel, bg=BG_PANEL)
         obj_btns.pack(fill="x", padx=10, pady=(4, 4))
@@ -162,26 +190,34 @@ class SightUIMixin:
         tl_box = tk.Frame(center_wrap, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
         tl_box.place(x=10, y=10, anchor="nw")
         tk.Button(
-            tl_box, text="⌖", bg=BG_CARD, fg=FG_TEXT, activebackground="#3b4048", relief="flat", width=3, command=self._reset_view
-        ).pack(side="left", padx=2, pady=2)
+            tl_box, text="\ue72c", bg=BG_CARD, fg=FG_TEXT, activebackground=ACCENT,
+            relief="flat", borderwidth=0, cursor="hand2", width=3,
+            font=("Segoe Fluent Icons", 11), command=self._reset_view
+        ).pack(side="left", padx=3, pady=3)
         tk.Button(
-            tl_box, text="👁", bg=BG_CARD, fg=FG_TEXT, activebackground="#3b4048", relief="flat", width=3, command=self._toggle_ref_visibility
-        ).pack(side="left", padx=2, pady=2)
+            tl_box, text="\ue7b3", bg=BG_CARD, fg=FG_TEXT, activebackground=ACCENT,
+            relief="flat", borderwidth=0, cursor="hand2", width=3,
+            font=("Segoe Fluent Icons", 11), command=self._toggle_ref_visibility
+        ).pack(side="left", padx=3, pady=3)
 
         # 5. Bottom status & hints bar
-        bottom_bar = tk.Frame(self.sight_frame, bg=BG_RAIL, height=28, highlightbackground=BORDER, highlightthickness=1)
-        bottom_bar.pack(side="bottom", fill="x")
+        self.bottom_bar = tk.Frame(self.sight_frame, bg=BG_RAIL, height=32, highlightbackground=BORDER, highlightthickness=1)
+        self.bottom_bar.pack(side="bottom", fill="x")
+        self.bottom_bar.pack_propagate(False)
+        tk.Frame(self.bottom_bar, bg=ACCENT, width=3).pack(side="left", fill="y")
         tk.Label(
-            bottom_bar,
-            text="[ПКМ] Холст  |  [СКМ] Ближайший  |  [ЛКМ] Рисовать  |  [Ctrl] Магнит  |  [Колёсико] Зум  |  [Ctrl+Z/Y] Отмена/Повтор",
+            self.bottom_bar,
+            text="ПКМ  Холст   ·   СКМ  Выбор   ·   ЛКМ  Действие   ·   Ctrl  Магнит   ·   Колёсико  Масштаб",
             bg=BG_RAIL,
             fg=FG_MUTED,
             font=("Segoe UI", 8),
-        ).pack(side="left", padx=10)
+        ).pack(side="left", padx=10, pady=7)
 
         self.status_var = tk.StringVar(value="Объектов: 0 | BLK: 0 Б")
-        tk.Label(bottom_bar, textvariable=self.status_var, bg=BG_RAIL, fg=FG_TEXT, font=FONT_MONO).pack(side="right", padx=10)
+        tk.Label(self.bottom_bar, textvariable=self.status_var, bg=BG_RAIL, fg=FG_TEXT, font=FONT_MONO).pack(side="right", padx=10)
 
+        if not self.show_canvas_hints.get():
+            self.bottom_bar.pack_forget()
         self.draw_canvas()
 
     def _render_tool_panel(self) -> None:
@@ -257,7 +293,21 @@ class SightUIMixin:
         elif self.tool == "freehand":
             c = self._card(self.tool_panel, "ПАРАМЕТРЫ КРИВОЙ")
             tk.Label(c, text="Упрощение линий:", bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(anchor="w", padx=8, pady=(4, 0))
-            ttk.Scale(c, from_=0.05, to=2.0, variable=self.smooth_tolerance_var, orient="horizontal").pack(fill="x", padx=8, pady=(2, 8))
+            tk.Scale(
+                c,
+                from_=0.05,
+                to=2.0,
+                resolution=0.01,
+                variable=self.smooth_tolerance_var,
+                orient="horizontal",
+                showvalue=True,
+                bg=BG_CARD,
+                fg=FG_TEXT,
+                troughcolor=BG_INPUT,
+                activebackground=ACCENT,
+                highlightthickness=0,
+                bd=0,
+            ).pack(fill="x", padx=8, pady=(2, 8))
 
         elif self.tool == "quad":
             c = self._card(self.tool_panel, "ДЕЙСТВИЯ")
@@ -332,19 +382,219 @@ class SightUIMixin:
         self._sync_ref_controls()
 
     def _show_settings_info(self) -> None:
-        messagebox.showinfo(
-            "Настройки и управление",
-            "ЛКМ — рисование / перетаскивание\n"
-            "ПКМ — панорамирование холста\n"
-            "СКМ — выбор ближайшего объекта\n"
-            "Ctrl — магнитная привязка\n"
-            "Колёсико — масштаб",
+        if getattr(self, "_settings_window", None) is not None:
+            try:
+                self._settings_window.lift()
+                self._settings_window.focus_force()
+                return
+            except tk.TclError:
+                pass
+
+        win = tk.Toplevel(self)
+        win.title("Настройки")
+        win.geometry("620x520")
+        win.minsize(560, 460)
+        win.configure(bg=BG_MAIN)
+        win.transient(self)
+        self._settings_window = win
+
+        notebook = ttk.Notebook(win)
+        notebook.pack(fill="both", expand=True, padx=10, pady=10)
+
+        def scrollable_tab(title: str) -> tuple[tk.Frame, tk.Canvas]:
+            tab = tk.Frame(notebook, bg=BG_PANEL)
+            canvas = tk.Canvas(tab, bg=BG_PANEL, highlightthickness=0)
+            scrollbar = ttk.Scrollbar(tab, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=scrollbar.set)
+            scrollbar.pack(side="right", fill="y")
+            canvas.pack(side="left", fill="both", expand=True)
+
+            content = tk.Frame(canvas, bg=BG_PANEL)
+            window = canvas.create_window((0, 0), window=content, anchor="nw")
+            content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+
+            def scroll_content(event: tk.Event) -> str:
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+                return "break"
+
+            canvas.bind("<MouseWheel>", scroll_content)
+            content.bind("<MouseWheel>", scroll_content)
+            notebook.add(tab, text=title)
+            return content, canvas
+
+        basics, _basics_canvas = scrollable_tab("Основные")
+        controls, _controls_canvas = scrollable_tab("Управление")
+
+        language_var = tk.StringVar(value=self.settings_language)
+        background_var = tk.StringVar(value=self.doc.canvas_background)
+        grid_var = tk.BooleanVar(value=self.show_canvas_grid.get())
+        crosshair_var = tk.BooleanVar(value=self.show_canvas_crosshair.get())
+        hints_var = tk.BooleanVar(value=self.show_canvas_hints.get())
+        reference_var = tk.BooleanVar(value=self.save_reference_in_project.get())
+        game_var = tk.StringVar(value=self.wt_game_path.get())
+        sights_var = tk.StringVar(value=self.wt_user_sights_path.get())
+        skins_var = tk.StringVar(value=self.wt_user_skins_path.get())
+
+        def section(parent: tk.Misc, title: str) -> tk.Frame:
+            card = self._card(parent, title)
+            card.pack_configure(padx=6, pady=(4, 6))
+            return card
+
+        interface_card = section(basics, "ИНТЕРФЕЙС")
+        row = tk.Frame(interface_card, bg=BG_CARD)
+        row.pack(fill="x", padx=8, pady=4)
+        tk.Label(row, text="Язык UI:", bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(side="left")
+        ttk.Combobox(row, textvariable=language_var, values=("RU",), state="readonly", width=8).pack(side="right")
+
+        color_row = tk.Frame(interface_card, bg=BG_CARD)
+        color_row.pack(fill="x", padx=8, pady=(4, 8))
+        tk.Label(color_row, text="Фон холста:", bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(side="left")
+        background_entry = ttk.Entry(color_row, textvariable=background_var, width=10)
+        background_entry.pack(side="right")
+
+        def choose_background() -> None:
+            chosen = colorchooser.askcolor(color=background_var.get(), parent=win, title="Цвет фона холста")
+            if chosen[1]:
+                background_var.set(chosen[1])
+
+        ttk.Button(color_row, text="Выбрать...", command=choose_background).pack(side="right", padx=(0, 6))
+
+        view_card = section(basics, "ВИД ХОЛСТА")
+        tk.Checkbutton(view_card, text="Сетка прицела", variable=grid_var, bg=BG_CARD, fg=FG_TEXT,
+                       selectcolor=BG_INPUT, activebackground=BG_CARD, activeforeground=FG_TEXT).pack(anchor="w", padx=8, pady=3)
+        tk.Checkbutton(view_card, text="Перекрестие", variable=crosshair_var, bg=BG_CARD, fg=FG_TEXT,
+                       selectcolor=BG_INPUT, activebackground=BG_CARD, activeforeground=FG_TEXT).pack(anchor="w", padx=8, pady=3)
+        tk.Checkbutton(view_card, text="Подсказки управления", variable=hints_var, bg=BG_CARD, fg=FG_TEXT,
+                       selectcolor=BG_INPUT, activebackground=BG_CARD, activeforeground=FG_TEXT).pack(anchor="w", padx=8, pady=(3, 8))
+
+        reference_card = section(basics, "РЕФЕРЕНС")
+        tk.Checkbutton(reference_card, text="Сохранять референс в файле проекта",
+                       variable=reference_var, bg=BG_CARD, fg=FG_TEXT,
+                       selectcolor=BG_INPUT, activebackground=BG_CARD, activeforeground=FG_TEXT).pack(anchor="w", padx=8, pady=8)
+
+        paths_card = section(basics, "ПУТИ WAR THUNDER")
+        for label, variable in (
+            ("Папка War Thunder:", game_var),
+            ("Папка UserSights:", sights_var),
+            ("Папка UserSkins:", skins_var),
+        ):
+            path_row = tk.Frame(paths_card, bg=BG_CARD)
+            path_row.pack(fill="x", padx=8, pady=3)
+            tk.Label(path_row, text=label, bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(anchor="w")
+            entry_row = tk.Frame(path_row, bg=BG_CARD)
+            entry_row.pack(fill="x", pady=(2, 3))
+            entry = ttk.Entry(entry_row, textvariable=variable)
+            entry.pack(side="left", fill="x", expand=True)
+
+            def browse(target=variable) -> None:
+                chosen = filedialog.askdirectory(parent=win, title="Выберите папку")
+                if chosen:
+                    target.set(chosen)
+
+            ttk.Button(entry_row, text="...", width=3, command=browse).pack(side="right", padx=(4, 0))
+
+        shortcuts_card = section(controls, "ФАЙЛ И ДЕЙСТВИЯ")
+        shortcuts = (
+            ("Ctrl+S", "Сохранить проект"),
+            ("Ctrl+Z", "Шаг назад"),
+            ("Ctrl+Y", "Шаг вперёд"),
+            ("Ctrl+D", "Дублировать объект"),
+            ("Delete", "Удалить объект"),
+            ("Ctrl+A", "Снять выделение"),
         )
+        for key, action in shortcuts:
+            row = tk.Frame(shortcuts_card, bg=BG_CARD)
+            row.pack(fill="x", padx=8, pady=2)
+            tk.Label(row, text=key, width=10, anchor="w", bg=BG_CARD, fg=ACCENT, font=FONT_MONO).pack(side="left")
+            tk.Label(row, text=action, bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(side="left")
+
+        canvas_card = section(controls, "ХОЛСТ И МАГНИТ")
+        canvas_shortcuts = (
+            ("ПКМ", "Панорама холста"),
+            ("СКМ", "Выбрать ближайший объект"),
+            ("Колёсико", "Масштаб"),
+            ("Ctrl", "Магнит к точкам и линиям"),
+        )
+        for key, action in canvas_shortcuts:
+            row = tk.Frame(canvas_card, bg=BG_CARD)
+            row.pack(fill="x", padx=8, pady=2)
+            tk.Label(row, text=key, width=10, anchor="w", bg=BG_CARD, fg=ACCENT, font=FONT_MONO).pack(side="left")
+            tk.Label(row, text=action, bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(side="left")
+
+        tool_card = section(controls, "БЫСТРЫЕ КЛАВИШИ ИНСТРУМЕНТОВ")
+        tool_shortcuts = (
+            ("R", "Референс"),
+            ("L", "Линия"),
+            ("C", "Кривая"),
+            ("Q", "Четырёхугольник"),
+            ("H", "Штриховка"),
+            ("S", "Выбор"),
+        )
+        tool_grid = tk.Frame(tool_card, bg=BG_CARD)
+        tool_grid.pack(fill="x", padx=8, pady=6)
+        for index, (key, action) in enumerate(tool_shortcuts):
+            row = index // 2
+            col = index % 2
+            cell = tk.Frame(tool_grid, bg=BG_CARD)
+            cell.grid(row=row, column=col, sticky="ew", padx=5, pady=3)
+            tool_grid.columnconfigure(col, weight=1)
+            tk.Label(cell, text=key, width=3, bg=BG_CARD, fg=ACCENT, font=FONT_MONO).pack(side="left")
+            tk.Label(cell, text=action, bg=BG_CARD, fg=FG_TEXT, font=FONT_UI).pack(side="left")
+
+        footer = tk.Frame(win, bg=BG_MAIN)
+        footer.pack(fill="x", padx=10, pady=(0, 10))
+
+        def reset_dialog() -> None:
+            language_var.set("RU")
+            background_var.set("#d4d8df")
+            grid_var.set(True)
+            crosshair_var.set(True)
+            hints_var.set(True)
+            reference_var.set(True)
+            game_var.set("")
+            sights_var.set("")
+            skins_var.set("")
+
+        def apply_and_close(save: bool) -> None:
+            if save:
+                self.settings_language = language_var.get()
+                self.doc.canvas_background = background_var.get()
+                self.show_canvas_grid.set(grid_var.get())
+                self.show_canvas_crosshair.set(crosshair_var.get())
+                self.show_canvas_hints.set(hints_var.get())
+                self.save_reference_in_project.set(reference_var.get())
+                self.wt_game_path.set(game_var.get())
+                self.wt_user_sights_path.set(sights_var.get())
+                self.wt_user_skins_path.set(skins_var.get())
+                self._save_settings()
+            self._settings_window = None
+            win.destroy()
+
+        ttk.Button(footer, text="Сбросить настройки", command=reset_dialog).pack(side="left")
+        ttk.Button(footer, text="Отмена", command=lambda: apply_and_close(False)).pack(side="right")
+        ttk.Button(footer, text="Применить", command=lambda: apply_and_close(True)).pack(side="right", padx=(0, 6))
+
+        def close_window(_event: tk.Event | None = None) -> str:
+            self._settings_window = None
+            win.destroy()
+            return "break"
+
+        win.protocol("WM_DELETE_WINDOW", close_window)
+        win.update_idletasks()
+        width = win.winfo_width()
+        height = win.winfo_height()
+        x = (win.winfo_screenwidth() - width) // 2
+        y = (win.winfo_screenheight() - height) // 2
+        win.geometry(f"{width}x{height}+{x}+{y}")
 
     def add_axis_line(self, horizontal: bool) -> None:
-        self._snapshot()
-        from .models import Primitive
+        try:
+            from .models import Primitive
+        except ImportError:
+            from models import Primitive
         pts = [(-CANVAS_BOUND_X, 0.0), (CANVAS_BOUND_X, 0.0)] if horizontal else [(0.0, -CANVAS_BOUND_Y), (0.0, CANVAS_BOUND_Y)]
         self.doc.primitives.append(Primitive(kind="line", points=pts))
+        self._snapshot()
         self.update_status()
         self.draw_canvas()
