@@ -28,7 +28,6 @@ try:
         Reference,
         SightDocument,
         export_primitive_lines,
-        import_sight_from_blk,
         polygon_has_self_intersections,
     )
     from .sight_canvas import SightCanvasMixin, point_to_segment_projection
@@ -42,7 +41,6 @@ except ImportError:
         Reference,
         SightDocument,
         export_primitive_lines,
-        import_sight_from_blk,
         polygon_has_self_intersections,
     )
     from sight_canvas import SightCanvasMixin, point_to_segment_projection
@@ -170,7 +168,6 @@ class App(QMainWindow, SightUIMixin, SightCanvasMixin):
             ("Новый прицел", self.new_sight, QKeySequence.StandardKey.New),
             ("Открыть проект...", self.open_project, QKeySequence.StandardKey.Open),
             ("Сохранить проект", self.save_project, QKeySequence.StandardKey.Save),
-            ("Импорт .blk...", self.import_blk, None),
             ("Экспорт .blk...", self.export_blk, None),
         )
         for label, callback, shortcut in actions:
@@ -675,38 +672,6 @@ class App(QMainWindow, SightUIMixin, SightCanvasMixin):
         self._load_doc(state)
         self.history = [state]
         self.future.clear()
-
-    def import_blk(self) -> None:
-        filename, _ = QFileDialog.getOpenFileName(self, "Импорт .blk", "", "Dagor BLK (*.blk)")
-        if not filename:
-            return
-        text = Path(filename).read_text(encoding="utf-8-sig", errors="replace")
-        doc, warnings = import_sight_from_blk(text, name=Path(filename).stem)
-        doc.canvas_background = self.doc.canvas_background
-        self.doc = doc
-        self.selection = None
-        self.history = [self._serialize_doc()]
-        self.future.clear()
-        self._fit_canvas_to_primitives()
-        self.draw_canvas()
-        self.update_status()
-        message = f"Импортировано элементов: {len(doc.primitives)}.\nНеграфические блоки сохранены."
-        if warnings:
-            message += "\n\nПредупреждения:\n" + "\n".join(warnings[:5])
-        QMessageBox.information(self, "Импорт .blk", message)
-
-    def _fit_canvas_to_primitives(self) -> None:
-        points = [point for item in self.doc.primitives for point in item.points]
-        if not points:
-            return
-        extent_x = max(abs(point[0]) for point in points)
-        extent_y = max(abs(point[1]) for point in points)
-        available_x = max(1.0, self.canvas.width() / 2 - 24)
-        available_y = max(1.0, self.canvas.height() / 2 - 24)
-        scale_x = available_x / extent_x if extent_x else 300.0
-        scale_y = available_y / extent_y if extent_y else 300.0
-        self.canvas_scale = max(0.5, min(7.0, scale_x, scale_y))
-        self.offset_x = self.offset_y = 0.0
 
     def export_blk(self) -> str | None:
         if not self.doc.primitives and not self.doc.preserved_blocks.strip():

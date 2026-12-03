@@ -4,11 +4,6 @@ from dataclasses import dataclass, field
 import math
 from typing import Literal
 
-try:
-    from .dagor import Block, blocks_to_text, parse_blk, parse_floats
-except ImportError:
-    from dagor import Block, blocks_to_text, parse_blk, parse_floats
-
 
 Point = tuple[float, float]
 MIN_FREEHAND_TOLERANCE = 0.05
@@ -304,65 +299,3 @@ def export_primitive_lines(doc: SightDocument) -> list[str]:
     out.append("}")
 
     return out
-
-
-def import_sight_from_blk(text: str, name: str = "Imported") -> tuple[SightDocument, list[str]]:
-    """Parse a War Thunder sight .blk into SightDocument, preserving non-graphic blocks."""
-    blocks = parse_blk(text)
-    primitives: list[Primitive] = []
-    preserved: list[Block] = []
-    warnings: list[str] = []
-
-    for block in blocks:
-        if block.name == "drawLines":
-            for child in block.children:
-                if child.name == "line":
-                    coords = parse_floats(child.get("line:p4") or child.get("line"))
-                    if len(coords) >= 4:
-                        scale = 0.001 if child.get("thousandth:b").casefold() in {"yes", "true"} else 1.0
-                        primitives.append(
-                            Primitive(
-                                kind="line",
-                                points=[
-                                    (coords[0] * scale * WT_SIGHT_WIDTH, coords[1] * scale * WT_SIGHT_HEIGHT),
-                                    (coords[2] * scale * WT_SIGHT_WIDTH, coords[3] * scale * WT_SIGHT_HEIGHT),
-                                ],
-                            )
-                        )
-                    else:
-                        warnings.append("Пропущен некорректный блок line в drawLines.")
-                else:
-                    warnings.append(f"Нераспознанный элемент '{child.name}' в drawLines.")
-        elif block.name == "drawQuads":
-            for child in block.children:
-                if child.name == "quad":
-                    tl = parse_floats(child.get("tl:p2") or child.get("tl"))
-                    tr = parse_floats(child.get("tr:p2") or child.get("tr"))
-                    br = parse_floats(child.get("br:p2") or child.get("br"))
-                    bl = parse_floats(child.get("bl:p2") or child.get("bl"))
-                    if all(len(p) >= 2 for p in (tl, tr, br, bl)):
-                        scale = 0.001 if child.get("thousandth:b").casefold() in {"yes", "true"} else 1.0
-                        primitives.append(
-                            Primitive(
-                                kind="quad",
-                                points=[
-                                    (tl[0] * scale * WT_SIGHT_WIDTH, tl[1] * scale * WT_SIGHT_HEIGHT),
-                                    (tr[0] * scale * WT_SIGHT_WIDTH, tr[1] * scale * WT_SIGHT_HEIGHT),
-                                    (br[0] * scale * WT_SIGHT_WIDTH, br[1] * scale * WT_SIGHT_HEIGHT),
-                                    (bl[0] * scale * WT_SIGHT_WIDTH, bl[1] * scale * WT_SIGHT_HEIGHT),
-                                ],
-                            )
-                        )
-                    else:
-                        warnings.append("Пропущен некорректный блок quad в drawQuads.")
-                else:
-                    warnings.append(f"Нераспознанный элемент '{child.name}' в drawQuads.")
-        else:
-            preserved.append(block)
-
-    doc = SightDocument(
-        name=name,
-        primitives=primitives,
-        preserved_blocks=blocks_to_text(preserved),
-    )
-    return doc, warnings

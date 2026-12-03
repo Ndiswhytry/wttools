@@ -176,10 +176,6 @@ def find_blocks(blocks: Iterable[Block], names: set[str]) -> list[Block]:
     return found
 
 
-def parse_floats(value: str) -> list[float]:
-    return [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", value)]
-
-
 def update_replace_tex_in_blk(text: str, old_name: str, new_name: str) -> str:
     """Update `to:t="..."` in replace_tex blocks when texture format changes (e.g. .dds -> .tga)."""
     old_stem = Path(old_name).stem.lower()

@@ -299,7 +299,6 @@ class SightUIMixin:
         self.options_layout.addStretch(1)
         file_label = QLabel("ФАЙЛ .BLK")
         self.options_layout.addWidget(file_label)
-        self._add_option_button("Импорт .blk...", self.import_blk)
         self._add_option_button("Экспорт .blk...", self.export_blk)
         self._add_option_button("Настройки...", self._show_settings_info)
 

@@ -5,6 +5,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QMessageBox, QPushButton
 
@@ -28,6 +29,17 @@ class ToolSwitchingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.qt_app = QApplication.instance() or QApplication([])
+
+    def test_sight_blk_import_controls_are_removed(self):
+        app = App()
+        action_labels = [action.text() for action in app.findChildren(QAction)]
+        button_labels = [button.text() for button in app.findChildren(QPushButton)]
+
+        self.assertNotIn("Импорт .blk...", action_labels)
+        self.assertNotIn("Импорт .blk...", button_labels)
+        self.assertIn("Экспорт .blk...", action_labels)
+        self.assertIn("Экспорт .blk...", button_labels)
+        app.close()
 
     def test_reference_spin_buttons_are_inverted(self):
         app = App()
