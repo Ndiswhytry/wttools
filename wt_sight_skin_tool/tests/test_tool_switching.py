@@ -6,10 +6,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QMessageBox, QPushButton
 
 from wt_sight_skin_tool.app import App
-from wt_sight_skin_tool.models import Primitive, Reference
+from wt_sight_skin_tool.models import Primitive, Reference, split_freehand_to_lines
+from wt_sight_skin_tool.sight_ui import InvertedDoubleSpinBox
 
 
 class PointerEvent:
@@ -27,6 +28,169 @@ class ToolSwitchingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.qt_app = QApplication.instance() or QApplication([])
+
+    def test_reference_spin_buttons_are_inverted(self):
+        app = App()
+        reference_controls = app.options.findChildren(QDoubleSpinBox)
+        self.assertEqual(len(reference_controls), 5)
+        self.assertTrue(all(isinstance(control, InvertedDoubleSpinBox) for control in reference_controls))
+        scale_control = reference_controls[0]
+        scale_control.stepBy(1)
+        self.assertEqual(scale_control.value(), 0.9)
+        scale_control.stepBy(-1)
+        self.assertEqual(scale_control.value(), 1.0)
+        app.close()
+
+    def test_reflection_buttons_transform_all_objects_across_crosshair(self):
+        app = App()
+        line = Primitive("line", [(-10, 8), (-6, 4)])
+        curve = Primitive("freehand", [(3, -2), (7, -5)])
+        app.doc.primitives = [line, curve]
+        app._snapshot()
+        app.set_tool("select")
+        buttons = {button.text(): button for button in app.options.findChildren(QPushButton)}
+        self.assertIn("Инверсия ↔", buttons)
+        self.assertIn("Инверсия ↕", buttons)
+
+        buttons["Инверсия ↔"].click()
+        self.assertEqual(line.points, [(10, 8), (6, 4)])
+        self.assertEqual(curve.points, [(-3, -2), (-7, -5)])
+
+        buttons["Инверсия ↕"].click()
+        self.assertEqual(line.points, [(10, -8), (6, -4)])
+        self.assertEqual(curve.points, [(-3, 2), (-7, 5)])
+        app.undo()
+        self.assertEqual(app.doc.primitives[0].points, [(10, 8), (6, 4)])
+        app.close()
+
+    def test_zone_moves_are_bidirectional_and_preserve_shape(self):
+        app = App()
+        zone_a = Primitive("line", [(-12, 10), (-8, 8)])
+        zone_b = Primitive("line", [(8, 10), (12, 8)])
+        zone_c = Primitive("line", [(-12, -10), (-8, -8)])
+        zone_d = Primitive("line", [(8, -10), (12, -8)])
+        app.doc.primitives = [zone_a, zone_b, zone_c, zone_d]
+        original_points = [list(primitive.points) for primitive in app.doc.primitives]
+        app.set_tool("select")
+        buttons = {button.text(): button for button in app.options.findChildren(QPushButton)}
+        self.assertTrue({"A ↔ B", "C ↔ D", "A ↔ C", "B ↔ D"}.issubset(buttons))
+
+        buttons["A ↔ B"].click()
+        self.assertEqual(zone_a.points, [(8, 10), (12, 8)])
+        self.assertEqual(zone_b.points, [(-12, 10), (-8, 8)])
+        self.assertEqual(zone_c.points, [(-12, -10), (-8, -8)])
+        self.assertEqual(zone_d.points, [(8, -10), (12, -8)])
+        buttons["A ↔ B"].click()
+        self.assertEqual([item.points for item in app.doc.primitives], original_points)
+
+        buttons["C ↔ D"].click()
+        self.assertEqual(zone_c.points, [(8, -10), (12, -8)])
+        self.assertEqual(zone_d.points, [(-12, -10), (-8, -8)])
+        buttons["C ↔ D"].click()
+        self.assertEqual([item.points for item in app.doc.primitives], original_points)
+
+        buttons["A ↔ C"].click()
+        self.assertEqual(zone_a.points, [(-12, -8), (-8, -10)])
+        self.assertEqual(zone_c.points, [(-12, 8), (-8, 10)])
+        buttons["A ↔ C"].click()
+        self.assertEqual([item.points for item in app.doc.primitives], original_points)
+
+        buttons["B ↔ D"].click()
+        self.assertEqual(zone_b.points, [(8, -8), (12, -10)])
+        self.assertEqual(zone_d.points, [(8, 8), (12, 10)])
+        buttons["B ↔ D"].click()
+        self.assertEqual([item.points for item in app.doc.primitives], original_points)
+        app.close()
+
+    def test_zone_move_mirrors_group_centers_without_changing_line_slope(self):
+        app = App()
+        first = Primitive("line", [(-20, -10), (-18, -8)])
+        second = Primitive("line", [(-5, -10), (-3, -8)])
+        app.doc.primitives = [first, second]
+        app.set_tool("select")
+        buttons = {button.text(): button for button in app.options.findChildren(QPushButton)}
+
+        buttons["C ↔ D"].click()
+
+        self.assertEqual(first.points, [(3, -10), (5, -8)])
+        self.assertEqual(second.points, [(18, -10), (20, -8)])
+        self.assertEqual(
+            (first.points[1][0] - first.points[0][0], first.points[1][1] - first.points[0][1]),
+            (2, 2),
+        )
+        app.close()
+
+    def test_zone_move_keeps_freehand_stroke_together(self):
+        app = App()
+        app.set_tool("freehand")
+        for point in [(-12, 10), (-11, 9), (-10, 8)]:
+            event = PointerEvent(app, point)
+            if app.drawing is None:
+                app.canvas_left_down(event)
+            else:
+                app.canvas_motion(event)
+        app.canvas_left_up(PointerEvent(app, (-10, 8)))
+
+        self.assertEqual(len(app.doc.primitives), 1)
+        stroke = app.doc.primitives[0]
+        self.assertEqual(stroke.kind, "freehand")
+        self.assertEqual(stroke.points, [(-12, 10), (-11, 9), (-10, 8)])
+
+        app._move_objects_between_zones((-1, 1), (1, 1))
+
+        self.assertEqual(len(app.doc.primitives), 1)
+        self.assertEqual(stroke.points, [(10, 10), (11, 9), (12, 8)])
+        app.close()
+
+    def test_zone_move_keeps_legacy_connected_line_segments_together(self):
+        app = App()
+        stroke_points = [(-12, 10), (-1, 1), (1, 1), (10, 10)]
+        app.doc.primitives = split_freehand_to_lines(Primitive("freehand", stroke_points))
+        app.set_tool("select")
+        buttons = {button.text(): button for button in app.options.findChildren(QPushButton)}
+
+        buttons["A ↔ B"].click()
+
+        moved_points = [(x + 2, y) for x, y in stroke_points]
+        self.assertEqual(
+            [segment.points for segment in app.doc.primitives],
+            [[moved_points[index], moved_points[index + 1]] for index in range(len(moved_points) - 1)],
+        )
+        self.assertEqual(
+            [first.points[-1] for first in app.doc.primitives[:-1]],
+            [second.points[0] for second in app.doc.primitives[1:]],
+        )
+        app.close()
+
+    def test_zone_move_keeps_t_junction_line_shapes_together(self):
+        app = App()
+        glyph_a = [
+            Primitive("line", [(-20, -30), (-10, -10)]),
+            Primitive("line", [(-10, -10), (0, -30)]),
+            Primitive("line", [(-15, -20), (-5, -20)]),
+        ]
+        glyph_b = [
+            Primitive("line", [(20, -30), (20, -10)]),
+            Primitive("line", [(20, -30), (30, -30)]),
+            Primitive("line", [(20, -20), (30, -20)]),
+            Primitive("line", [(20, -10), (30, -10)]),
+        ]
+        app.doc.primitives = [*glyph_a, *glyph_b]
+        self.assertEqual(sorted(len(group) for group in app._connected_line_groups()), [3, 4])
+        app.set_tool("select")
+        buttons = {button.text(): button for button in app.options.findChildren(QPushButton)}
+
+        buttons["C ↔ D"].click()
+
+        self.assertEqual(
+            [primitive.points for primitive in glyph_a],
+            [[(0, -30), (10, -10)], [(10, -10), (20, -30)], [(5, -20), (15, -20)]],
+        )
+        self.assertEqual(
+            [primitive.points for primitive in glyph_b],
+            [[(-30, -30), (-30, -10)], [(-30, -30), (-20, -30)], [(-30, -20), (-20, -20)], [(-30, -10), (-20, -10)]],
+        )
+        app.close()
 
     def test_switching_from_line_or_freehand_discards_preview(self):
         for drawing_tool in ("line", "freehand"):

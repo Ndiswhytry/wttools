@@ -15,7 +15,6 @@ try:
         Primitive,
         generate_hatch_segments,
         polygon_has_self_intersections,
-        split_freehand_to_lines,
     )
 except ImportError:
     from models import (
@@ -25,13 +24,24 @@ except ImportError:
         Primitive,
         generate_hatch_segments,
         polygon_has_self_intersections,
-        split_freehand_to_lines,
     )
 
 
 CANVAS_BOUND_X = WT_SIGHT_WIDTH / 2
 CANVAS_BOUND_Y = WT_SIGHT_HEIGHT / 2
 GRID_STEP_MILS = 8.0
+
+
+def grid_step_for_scale(scale: float) -> float:
+    step = GRID_STEP_MILS
+    spacing = step * scale
+    while spacing > 80.0:
+        step /= 2
+        spacing /= 2
+    while spacing < 40.0:
+        step *= 2
+        spacing *= 2
+    return step
 
 
 def point_to_segment_projection(p: Point, a: Point, b: Point) -> tuple[Point, float]:
@@ -260,9 +270,6 @@ class SightCanvasMixin:
                 if self.drawing in self.doc.primitives:
                     self.doc.primitives.remove(self.drawing)
             else:
-                if self.drawing.kind == "freehand":
-                    index = self.doc.primitives.index(self.drawing)
-                    self.doc.primitives[index:index + 1] = split_freehand_to_lines(self.drawing)
                 self._snapshot()
             self.drawing = None
             self.update_status()
@@ -330,16 +337,27 @@ class SightCanvasMixin:
         x_max, y_min = self._screen((bx, -by))
         if self.show_canvas_grid:
             painter.setPen(QPen(QColor("#adb4be"), 1))
-            value = -bx
-            while value <= bx + 1e-6:
-                gx, _ = self._screen((value, 0))
+            grid_spacing = grid_step_for_scale(self.canvas_scale) * self.canvas_scale
+            grid_x_step = grid_spacing
+            grid_y_step = grid_spacing
+            gx = cx
+            while gx <= x_max + 1e-6:
+                if gx >= x_min - 1e-6:
+                    painter.drawLine(QPointF(gx, y_max), QPointF(gx, y_min))
+                gx += grid_x_step
+            gx = cx - grid_x_step
+            while gx >= x_min - 1e-6:
                 painter.drawLine(QPointF(gx, y_max), QPointF(gx, y_min))
-                value += GRID_STEP_MILS
-            value = -by
-            while value <= by + 1e-6:
-                _, gy = self._screen((0, value))
+                gx -= grid_x_step
+            gy = cy
+            while gy <= y_min + 1e-6:
+                if gy >= y_max - 1e-6:
+                    painter.drawLine(QPointF(x_min, gy), QPointF(x_max, gy))
+                gy += grid_y_step
+            gy = cy - grid_y_step
+            while gy >= y_max - 1e-6:
                 painter.drawLine(QPointF(x_min, gy), QPointF(x_max, gy))
-                value += GRID_STEP_MILS
+                gy -= grid_y_step
         painter.setPen(QPen(QColor("#777f8b"), 2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(QRectF(x_min, y_max, x_max - x_min, y_min - y_max))

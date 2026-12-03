@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from typing import Callable
 
 from PIL import Image
 from PySide6.QtCore import QSignalBlocker, Qt
@@ -30,7 +31,7 @@ try:
         import_sight_from_blk,
         polygon_has_self_intersections,
     )
-    from .sight_canvas import SightCanvasMixin
+    from .sight_canvas import SightCanvasMixin, point_to_segment_projection
     from .sight_ui import SightUIMixin
     from .skin_editor import SkinEditorFrame
     from .ui_theme import configure_theme
@@ -44,7 +45,7 @@ except ImportError:
         import_sight_from_blk,
         polygon_has_self_intersections,
     )
-    from sight_canvas import SightCanvasMixin
+    from sight_canvas import SightCanvasMixin, point_to_segment_projection
     from sight_ui import SightUIMixin
     from skin_editor import SkinEditorFrame
     from ui_theme import configure_theme
@@ -69,6 +70,42 @@ def _find_usersights_root(directory: Path) -> Path | None:
         if candidate.name.casefold() == "usersights":
             return candidate
     return None
+
+
+def _line_primitives_connect(first: Primitive, second: Primitive) -> bool:
+    tolerance = 0.01
+    epsilon = 1e-9
+    first_segments = list(zip(first.points, first.points[1:]))
+    second_segments = list(zip(second.points, second.points[1:]))
+
+    for a, b in first_segments:
+        for c, d in second_segments:
+            if (
+                max(a[0], b[0]) < min(c[0], d[0]) - tolerance
+                or max(c[0], d[0]) < min(a[0], b[0]) - tolerance
+                or max(a[1], b[1]) < min(c[1], d[1]) - tolerance
+                or max(c[1], d[1]) < min(a[1], b[1]) - tolerance
+            ):
+                continue
+            if any(
+                point_to_segment_projection(point, start, end)[1] <= tolerance
+                for point, start, end in (
+                    (a, c, d),
+                    (b, c, d),
+                    (c, a, b),
+                    (d, a, b),
+                )
+            ):
+                return True
+            orientations = (
+                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+                (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]),
+                (d[0] - c[0]) * (a[1] - c[1]) - (d[1] - c[1]) * (a[0] - c[0]),
+                (d[0] - c[0]) * (b[1] - c[1]) - (d[1] - c[1]) * (b[0] - c[0]),
+            )
+            if orientations[0] * orientations[1] < -epsilon and orientations[2] * orientations[3] < -epsilon:
+                return True
+    return False
 
 
 class App(QMainWindow, SightUIMixin, SightCanvasMixin):
@@ -379,6 +416,112 @@ class App(QMainWindow, SightUIMixin, SightCanvasMixin):
         self.selection = len(self.doc.primitives) - 1
         self.draw_canvas()
         self.update_status()
+
+    def _transform_all_primitives(self, transform: Callable[[Point], Point]) -> None:
+        if not self.doc.primitives:
+            return
+        changed = False
+        for primitive in self.doc.primitives:
+            points = [transform(point) for point in primitive.points]
+            if points != primitive.points:
+                primitive.points = points
+                changed = True
+        if changed:
+            self._snapshot()
+            self.draw_canvas()
+
+    def reflect_all_horizontally(self) -> None:
+        self._transform_all_primitives(lambda point: (round(-point[0], 3), point[1]))
+
+    def reflect_all_vertically(self) -> None:
+        self._transform_all_primitives(lambda point: (point[0], round(-point[1], 3)))
+
+    def _move_objects_between_zones(
+        self, first_zone: tuple[int, int], second_zone: tuple[int, int]
+    ) -> None:
+        moved_count = 0
+        zone_groups: dict[tuple[int, int], list[list[Primitive]]] = {
+            first_zone: [],
+            second_zone: [],
+        }
+        for primitives in self._connected_line_groups():
+            points = [point for primitive in primitives for point in primitive.points]
+            if not points:
+                continue
+            xs = [point[0] for point in points]
+            ys = [point[1] for point in points]
+            center_x = (min(xs) + max(xs)) / 2
+            center_y = (min(ys) + max(ys)) / 2
+            if center_x == 0 or center_y == 0:
+                continue
+            current_zone = (1 if center_x > 0 else -1, 1 if center_y > 0 else -1)
+            if current_zone in zone_groups:
+                zone_groups[current_zone].append(primitives)
+
+        for current_zone, groups in zone_groups.items():
+            primitives = [primitive for group in groups for primitive in group]
+            points = [point for primitive in primitives for point in primitive.points]
+            if not points:
+                continue
+            xs = [point[0] for point in points]
+            ys = [point[1] for point in points]
+            center_x = (min(xs) + max(xs)) / 2
+            center_y = (min(ys) + max(ys)) / 2
+            target_zone = second_zone if current_zone == first_zone else first_zone
+            dx = target_zone[0] * abs(center_x) - center_x
+            dy = target_zone[1] * abs(center_y) - center_y
+            for primitive in primitives:
+                primitive.points = [
+                    (round(x + dx, 3), round(y + dy, 3)) for x, y in primitive.points
+                ]
+            moved_count += len(primitives)
+        if moved_count:
+            self._snapshot()
+            self.draw_canvas()
+            self.statusBar().showMessage(f"Перемещено объектов: {moved_count}.", 4000)
+        else:
+            self.statusBar().showMessage("В исходной зоне нет объектов для перемещения.", 4000)
+
+    def _connected_line_groups(self) -> list[list[Primitive]]:
+        primitives = self.doc.primitives
+        parents = list(range(len(primitives)))
+
+        def find(index: int) -> int:
+            while parents[index] != index:
+                parents[index] = parents[parents[index]]
+                index = parents[index]
+            return index
+
+        def union(first: int, second: int) -> None:
+            first_root, second_root = find(first), find(second)
+            if first_root != second_root:
+                parents[second_root] = first_root
+
+        endpoint_owners: dict[Point, int] = {}
+        for index, primitive in enumerate(primitives):
+            if primitive.kind != "line" or len(primitive.points) < 2:
+                continue
+            for x, y in (primitive.points[0], primitive.points[-1]):
+                endpoint = (round(x, 3), round(y, 3))
+                if endpoint in endpoint_owners:
+                    union(index, endpoint_owners[endpoint])
+                else:
+                    endpoint_owners[endpoint] = index
+        line_indices = [
+            index
+            for index, primitive in enumerate(primitives)
+            if primitive.kind == "line" and len(primitive.points) >= 2
+        ]
+        for offset, first_index in enumerate(line_indices):
+            for second_index in line_indices[offset + 1:]:
+                if _line_primitives_connect(primitives[first_index], primitives[second_index]):
+                    union(first_index, second_index)
+
+        groups: dict[int, list[Primitive]] = {}
+        for index, primitive in enumerate(primitives):
+            root = find(index) if primitive.kind == "line" and len(primitive.points) >= 2 else index
+            groups.setdefault(root, []).append(primitive)
+        return list(groups.values())
 
     def move_layer(self, delta: int) -> None:
         if self.selection is None:

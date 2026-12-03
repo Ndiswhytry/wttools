@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QFormLayout,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -32,6 +34,11 @@ except ImportError:
     from models import Primitive
     from sight_canvas import CANVAS_BOUND_X, CANVAS_BOUND_Y, SightCanvas
     from ui_theme import BG_PANEL, BG_RAIL, BORDER, FG_MUTED
+
+
+class InvertedDoubleSpinBox(QDoubleSpinBox):
+    def stepBy(self, steps: int) -> None:
+        super().stepBy(-steps)
 
 
 class SightUIMixin:
@@ -152,12 +159,22 @@ class SightUIMixin:
         button.clicked.connect(callback)
         self.options_layout.addWidget(button)
 
-    def _add_number(self, label: str, value: float, minimum: float, maximum: float, step: float, callback) -> QDoubleSpinBox:
+    def _add_number(
+        self,
+        label: str,
+        value: float,
+        minimum: float,
+        maximum: float,
+        step: float,
+        callback,
+        inverted_controls: bool = False,
+    ) -> QDoubleSpinBox:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(QLabel(label))
-        control = QDoubleSpinBox()
+        control_type = InvertedDoubleSpinBox if inverted_controls else QDoubleSpinBox
+        control = control_type()
         control.setRange(minimum, maximum)
         control.setSingleStep(step)
         control.setValue(value)
@@ -186,11 +203,27 @@ class SightUIMixin:
         self.options_layout.addWidget(hint)
         if self.tool == "ref_move":
             self._add_option_button("Выбрать файл референса...", self.import_reference)
-            self._add_number("Размер", self.ref_scale_var.get(), 0.1, 5, 0.1, self._set_ref_scale)
-            self._add_number("Поворот", self.ref_rotation_var.get(), -180, 180, 5, self._set_ref_rotation)
-            self._add_number("Смещение X", self.ref_x_var.get(), -100, 100, 0.5, self._set_ref_x)
-            self._add_number("Смещение Y", self.ref_y_var.get(), -100, 100, 0.5, self._set_ref_y)
-            self._add_number("Непрозрачность", self.ref_alpha_var.get(), 0, 1, 0.01, self._set_ref_alpha)
+            self._add_number(
+                "Размер", self.ref_scale_var.get(), 0.1, 5, 0.1, self._set_ref_scale, inverted_controls=True
+            )
+            self._add_number(
+                "Поворот", self.ref_rotation_var.get(), -180, 180, 5, self._set_ref_rotation, inverted_controls=True
+            )
+            self._add_number(
+                "Смещение X", self.ref_x_var.get(), -100, 100, 0.5, self._set_ref_x, inverted_controls=True
+            )
+            self._add_number(
+                "Смещение Y", self.ref_y_var.get(), -100, 100, 0.5, self._set_ref_y, inverted_controls=True
+            )
+            self._add_number(
+                "Непрозрачность",
+                self.ref_alpha_var.get(),
+                0,
+                1,
+                0.01,
+                self._set_ref_alpha,
+                inverted_controls=True,
+            )
             free_move = QCheckBox("Свободное перемещение")
             free_move.setChecked(self.ref_free_move_var)
             free_move.toggled.connect(self._set_ref_free_move)
@@ -214,6 +247,53 @@ class SightUIMixin:
         elif self.tool == "quad":
             self._add_option_button("Сбросить точки", self.cancel_pending_points)
         elif self.tool == "select":
+            reflection = QGroupBox("Отражение")
+            reflection_layout = QGridLayout(reflection)
+            reflection_layout.addWidget(
+                QLabel("A — верхняя левая, B — верхняя правая\nC — нижняя левая, D — нижняя правая"),
+                0,
+                0,
+                1,
+                2,
+            )
+            reflection_buttons = (
+                (
+                    "Инверсия ↔",
+                    self.reflect_all_horizontally,
+                    "Отразить все объекты относительно вертикальной оси перекрестия.",
+                ),
+                (
+                    "Инверсия ↕",
+                    self.reflect_all_vertically,
+                    "Отразить все объекты относительно горизонтальной оси перекрестия.",
+                ),
+                (
+                    "A ↔ B",
+                    lambda: self._move_objects_between_zones((-1, 1), (1, 1)),
+                    "Перенести между зонами A и B симметрично относительно центра, сохранив наклон линий.",
+                ),
+                (
+                    "C ↔ D",
+                    lambda: self._move_objects_between_zones((-1, -1), (1, -1)),
+                    "Перенести между зонами C и D симметрично относительно центра, сохранив наклон линий.",
+                ),
+                (
+                    "A ↔ C",
+                    lambda: self._move_objects_between_zones((-1, 1), (-1, -1)),
+                    "Перенести между зонами A и C симметрично относительно центра, сохранив наклон линий.",
+                ),
+                (
+                    "B ↔ D",
+                    lambda: self._move_objects_between_zones((1, 1), (1, -1)),
+                    "Перенести между зонами B и D симметрично относительно центра, сохранив наклон линий.",
+                ),
+            )
+            for index, (text, callback, tooltip) in enumerate(reflection_buttons):
+                button = QPushButton(text)
+                button.setToolTip(tooltip)
+                button.clicked.connect(callback)
+                reflection_layout.addWidget(button, 1 + index // 2, index % 2)
+            self.options_layout.addWidget(reflection)
             self._add_option_button("Дублировать (Ctrl+D)", self.duplicate_selected)
             self._add_option_button("Удалить (Del)", self.delete_selected)
         self.options_layout.addStretch(1)
